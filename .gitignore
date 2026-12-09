@@ -13,6 +13,7 @@ test-results/
 .DS_Store
 .preview/
 .launcher/
+release/
 %SystemDrive%/
 # 本机预置（含密钥，仅本机便利；绝不入库/绝不进导出）
 public/local-config.json

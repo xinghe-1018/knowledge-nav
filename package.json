@@ -1,7 +1,7 @@
 {
   "name": "knowledge-nav",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "LLM 驱动的关键词节点导航学习助手：诊断认知边界 → 自主选关键词下钻/发散 → 个人知识谱系。纯前端本地 Web，无后端、无遥测。",
   "scripts": {
@@ -14,7 +14,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "app": "electron .",
+    "dist:dir": "electron-builder --win --dir",
+    "dist:win": "electron-builder --win nsis --x64"
   },
   "dependencies": {
     "@ai-sdk/deepseek": "^3.0.94",
@@ -40,6 +43,8 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0",
     "fake-indexeddb": "^6.2.9",
     "msw": "^3.0.10",
     "tailwindcss": "^4.3.5",
@@ -51,5 +56,56 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/xinghe-1018/knowledge-nav.git"
+  },
+  "main": "electron/main.cjs",
+  "author": {
+    "name": "xinghe-1018"
+  },
+  "build": {
+    "appId": "com.xinghe1018.knowledge-nav",
+    "productName": "知识导航",
+    "copyright": "Copyright © 2026 xinghe-1018",
+    "asar": true,
+    "asarUnpack": [
+      "dist/**/*",
+      "launcher/icon.ico"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "launcher/serve.mjs",
+      "launcher/icon.ico",
+      "electron/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "launcher/icon.ico",
+      "artifactName": "knowledge-nav-${version}-win-x64.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "知识导航",
+      "installerIcon": "launcher/icon.ico",
+      "uninstallerIcon": "launcher/icon.ico",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "knowledge-nav-${version}-win-x64-setup.${ext}"
+    }
   }
 }

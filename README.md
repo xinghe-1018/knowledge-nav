@@ -28,11 +28,24 @@ npm run dev        # http://localhost:5173
 - 等价命令：`npm start`（同一套流程） / `npm run serve`（只起服务，不检查依赖也不构建）。
 - 细节见 [launcher/README.md](launcher/README.md)。
 
+### 桌面应用（Windows 安装包）
+
+不想开浏览器？用打包好的桌面版：
+
+- 安装包下载：[Releases](https://github.com/xinghe-1018/knowledge-nav/releases/latest) 里的 `knowledge-nav-0.3.0-win-x64-setup.exe`（约 116 MB）。
+- 双击安装（默认装到 `%LOCALAPPDATA%\Programs\知识导航`，桌面与开始菜单生成「知识导航」快捷方式）。运行后是一个独立窗口，内置本地服务（固定 `127.0.0.1:4173`），**关窗口即退出**。
+- **数据独立**：桌面版用自己的一套浏览器配置（独立 IndexedDB），你之前用浏览器版学的东西不会自动出现；要带过去，用「设置 → 导出」存一份，再到桌面版「导入」，反过来也一样。别同时开浏览器版和桌面版。
+- 安装包未做代码签名：首次运行 Windows SmartScreen 会拦一下，点「更多信息 → 仍要运行」。
+- 自己出包：`npm run dist:win`（安装包落在 `release/`）；只想跑未打包版用 `npm run app`。
+
 ## 命令
 | 命令 | 作用 |
 |---|---|
 | `npm start` | 启动器：检查依赖 → 按需构建 → 起服务 → 开浏览器（见上） |
 | `npm run serve` | 只起本地服务（托管 `dist/` + `/llm-proxy` 同源代理，默认 4173） |
+| `npm run app` | 跑 Electron 桌面版（未打包，加载本仓库 `dist/`） |
+| `npm run dist:dir` | 打未压缩的桌面应用目录（`release/win-unpacked`） |
+| `npm run dist:win` | 打 Windows 安装包（NSIS，`release/*-setup.exe`） |
 | `npm run dev` | 本地开发（Vite） |
 | `npm run build` | `tsc --noEmit` + 生产构建（路由级代码分割 + 按包 manualChunks） |
 | `npm run typecheck` | 只做 TypeScript 检查（根 `tsconfig.json`） |
@@ -69,7 +82,7 @@ npm run dev        # http://localhost:5173
 
 ## 验收（实测）
 - `tsc --noEmit`：0 错。
-- `vitest`：**354 例 / 33 文件全绿**（算法单测 + 契约 + 持久化 + 合并冲突 + 500 节点性能压测 + 回归）。
+- `vitest`：**528 例 / 50 文件全绿**（算法单测 + 契约 + 持久化 + 合并冲突 + 500 节点性能压测 + 回归）。
 - `vite build`：通过；主 chunk ~27kB，elk/flow 仅 /tree 加载，ai/react/vendor/dexie 按包分割。
 - `Playwright e2e`：**46 例全绿**（双入口/细分/测量/候选下钻/刷新交集/回退/术语弹窗与详细/中文 kw 下钻/知识树合并/暗色主题/导入冲突等）。
 - 前端目检：纸白+墨黑+蓝，暗色 `data-theme` 生效，空/错/加载三态齐全，全键盘可达 + skip-link。
@@ -90,4 +103,4 @@ npm run dev        # http://localhost:5173
 - v2 组件（ts-fsrs / transformers.js / orama / pdf.js）为后续规划。
 
 ## 许可
-待定（建议 MIT）。
+MIT，见 [LICENSE](LICENSE)。

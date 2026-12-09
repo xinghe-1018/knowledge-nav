@@ -1,3 +1,4 @@
+import { existsSync, rmSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -23,6 +24,27 @@ const knLocalProxyHealth: Plugin = {
   },
 };
 
+/**
+ * 打包守卫：public/ 目录会被整份拷进 dist，任何本机私有配置文件都可能被一起打进
+ * 安装包 / 公开仓库。构建结束时扫掉 local-config.json 这类文件并告警（历史坑：里面带过 apiKey）。
+ */
+const knDistSecretGuard: Plugin = {
+  name: 'kn-dist-secret-guard',
+  closeBundle() {
+    const outDir = fileURLToPath(new URL('./dist', import.meta.url));
+    const banned = ['local-config.json'];
+    for (const name of banned) {
+      const file = fileURLToPath(new URL('./dist/' + name, import.meta.url));
+      if (existsSync(file)) {
+        rmSync(file, { force: true });
+        this.warn(
+          `[kn-dist-secret-guard] 已从 dist 移除 ${name}（public/ 下的本机配置不应进入发布产物；源文件：${outDir}）`,
+        );
+      }
+    }
+  },
+};
+
 /** 同源 LLM 代理：x-kn-target 头指定目标 base，仅本机来源可用（浏览器 CORS 兜底通道）。 */
 const knLlmProxy: ProxyOptions = {
   target: 'http://127.0.0.1',
@@ -39,7 +61,7 @@ const knLlmProxy: ProxyOptions = {
 };
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), knLocalProxyHealth],
+  plugins: [react(), tailwindcss(), knLocalProxyHealth, knDistSecretGuard],
   server: {
     host: '127.0.0.1',
     port: 5173,
