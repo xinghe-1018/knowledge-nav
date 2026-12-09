@@ -457,6 +457,9 @@ export function SettingsPage() {
           <p className="mt-3 text-xs leading-5 text-muted">
             当前工作副本：{counts.nodes} 节点 · {counts.edges} 边 · {counts.states} 状态记录 · {counts.batches} 候选批 · {counts.quizSessions} 次测量 · {counts.selfReports} 份自述。
           </p>
+          <p className="mt-1 text-xs leading-5 text-muted">
+            存储地址：{typeof window === 'undefined' ? '' : window.location.origin}（学习数据按地址隔离，换端口或换浏览器会另起一份；换地址用导出 / 导入）
+          </p>
         </Card>
 
         {/* 成本 */}

@@ -1,5 +1,5 @@
 // knowledge-nav 启动器：检查依赖 → 按需构建 → 起本地服务 → 打开浏览器。
-// 用法：node launcher/launch.mjs [--port 5180] [--no-open] [--rebuild]
+// 用法：node launcher/launch.mjs [--port 4173] [--no-open] [--rebuild]
 // 环境变量：KN_PORT / KN_NO_OPEN=1 / KN_BUILD=auto|always|never
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -9,7 +9,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const argv = process.argv.slice(2);
 const argPort = Number(argv[argv.indexOf('--port') + 1]);
-const port = argv.includes('--port') && Number.isFinite(argPort) ? argPort : Number(process.env.KN_PORT ?? 5180);
+// 端口固定为 4173：IndexedDB 按 origin（含端口）隔离，换端口会看不到原来的学习数据。
+const port = argv.includes('--port') && Number.isFinite(argPort) ? argPort : Number(process.env.KN_PORT ?? 4173);
+const customPort = port !== 4173;
 const noOpen = argv.includes('--no-open') || process.env.KN_NO_OPEN === '1';
 const buildMode = argv.includes('--rebuild') ? 'always' : (process.env.KN_BUILD ?? 'auto');
 
@@ -161,8 +163,23 @@ async function main() {
     step('dist 已是最新，跳过构建');
   }
 
+  if (customPort) {
+    step('注意：用了自定义端口 ' + port + '。学习数据按「协议 + 主机 + 端口」隔离，这个地址下是另一份数据；要回原来的数据请用默认端口 4173。');
+  }
+
   const { startServer } = await import(pathToFileURL(path.join(root, 'launcher', 'serve.mjs')).href);
-  const app = await startServer({ root, port, distDir: path.join(root, 'dist') });
+  let app;
+  try {
+    app = await startServer({ root, port, distDir: path.join(root, 'dist') });
+  } catch (error) {
+    if (error?.code === 'EADDRINUSE') {
+      throw new Error(
+        '端口 ' + port + ' 已被其他程序占用。启动器不会自动换端口——换端口会另起一份本地数据，看不到原来的知识树。' +
+          '请先关掉占用该端口的程序再启动；确实要换端口时加 --port，但那个地址下是另一份数据。',
+      );
+    }
+    throw error;
+  }
   release();
   step('服务已启动：' + app.url + '  （关闭这个窗口即停止）');
   openBrowser(app.url);

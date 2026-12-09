@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const DEFAULT_PORT = 5180;
+/** 默认端口。**必须保持稳定**：IndexedDB 按 origin（含端口）隔离，换端口 = 换一份本地学习数据。
+ *  4173 是历史预览地址，用户既有数据存在这个 origin 下，不要随手改。 */
+export const DEFAULT_PORT = 4173;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -113,8 +115,8 @@ export function createHandler({ distDir }) {
   };
 }
 
-/** 启动服务；端口被占用时顺延尝试 port..port+tries。 */
-export async function startServer({ root = process.cwd(), port = DEFAULT_PORT, distDir = path.join(root, 'dist'), tries = 20 } = {}) {
+/** 启动服务；默认不换端口（换端口 = 换一份本地数据），需要顺延时显式传 tries。 */
+export async function startServer({ root = process.cwd(), port = DEFAULT_PORT, distDir = path.join(root, 'dist'), tries = 1 } = {}) {
   const handler = createHandler({ distDir });
   const server = http.createServer(handler);
   const listen = (p) =>
@@ -147,7 +149,7 @@ export async function startServer({ root = process.cwd(), port = DEFAULT_PORT, d
   };
 }
 
-// 直接运行时：node launcher/serve.mjs [--port 5180]
+// 直接运行时：node launcher/serve.mjs [--port 4173]
 const isMain = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const argPort = Number(process.argv[process.argv.indexOf('--port') + 1]);
