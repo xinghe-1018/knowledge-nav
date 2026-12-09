@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="知识导航">
+  <rect x="7" y="7" width="242" height="242" rx="58" fill="#FAF7EF" stroke="#1A1A1A" stroke-width="9"/>
+  <circle cx="128" cy="128" r="70" fill="#1A1A1A"/>
+  <path d="M128 58 L154 128 L128 114 L102 128 Z" fill="#FAF7EF"/>
+  <path d="M128 198 L102 128 L128 142 L154 128 Z" fill="#2563EB"/>
+  <circle cx="128" cy="128" r="7.5" fill="#D97706"/>
+</svg>

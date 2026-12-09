@@ -19,9 +19,20 @@ npm run dev        # http://localhost:5173
 - 真模型：设置页关闭 mockMode，填 Base URL（默认 `https://api.deepseek.com`）/ API Key / Model（默认 `deepseek-chat`）。网关走 Vercel AI SDK：默认 `@ai-sdk/deepseek`，自定义端点走 `@ai-sdk/openai-compatible`（OUTLINE §7.1 / §16.1）。
 - 数据持久化在本机 IndexedDB（Dexie）：工作副本自动保存（2s debounce + 页面隐藏时 flush），刷新/重开不丢；导出为规范化 JSON（含 SHA-256 校验，**绝不含 apiKey**），可导入续学。
 
+### 双击启动（Windows，不用开终端）
+
+- 双击 **`launcher/启动知识导航.vbs`**：检查依赖 → 按需构建 → 起本地服务（默认 <http://127.0.0.1:5180/>）→ 打开浏览器。首次运行要装依赖、构建（约几分钟），之后秒开。
+- 启动时窗口最小化在任务栏（标题「知识导航 · 本地服务」），**关掉它即停止服务**；日志在 `.launcher/last-run.log`。
+- 端口被占用会自动往后顺延（最多试 20 个）；`launcher/启动知识导航（调试）.bat` 是可见控制台版，排错时用。
+- 桌面快捷方式：右键 `启动知识导航.vbs` → 发送到 → 桌面快捷方式，图标指到 `launcher/icon.ico`。
+- 等价命令：`npm start`（同一套流程） / `npm run serve`（只起服务，不检查依赖也不构建）。
+- 细节见 [launcher/README.md](launcher/README.md)。
+
 ## 命令
 | 命令 | 作用 |
 |---|---|
+| `npm start` | 启动器：检查依赖 → 按需构建 → 起服务 → 开浏览器（见上） |
+| `npm run serve` | 只起本地服务（托管 `dist/` + `/llm-proxy` 同源代理，默认 5180） |
 | `npm run dev` | 本地开发（Vite） |
 | `npm run build` | `tsc --noEmit` + 生产构建（路由级代码分割 + 按包 manualChunks） |
 | `npm run typecheck` | 只做 TypeScript 检查（根 `tsconfig.json`） |

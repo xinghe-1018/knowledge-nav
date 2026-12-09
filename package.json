@@ -1,10 +1,13 @@
 {
   "name": "knowledge-nav",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "LLM 驱动的关键词节点导航学习助手：诊断认知边界 → 自主选关键词下钻/发散 → 个人知识谱系。纯前端本地 Web，无后端、无遥测。",
   "scripts": {
+    "start": "node launcher/launch.mjs",
+    "serve": "node launcher/serve.mjs",
+    "icon": "node launcher/build-icons.mjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
