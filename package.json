@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "LLM 驱动的关键词节点导航学习助手（纯前端本地应用，无后端）",
+  "description": "LLM 驱动的关键词节点导航学习助手：诊断认知边界 → 自主选关键词下钻/发散 → 个人知识谱系。纯前端本地 Web，无后端、无遥测。",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -43,5 +43,10 @@
     "typescript": "^5.9.3",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xinghe-1018/knowledge-nav.git"
   }
 }
