@@ -1,0 +1,324 @@
+@import "tailwindcss";
+
+/*
+ * 设计系统 tokens —— OUTLINE §3.2 固定基调 + §9.6 状态色。
+ * 风格：晨雾玻璃（2026-12-08 晚用户五选一选定 E）：青→天蓝→沙色晨雾渐变底 + 磨砂玻璃卡片。
+ * 语义多色角色不变：天蓝=概念/导航、青=下钻/行动、琥珀=误区/提醒、玫红=延伸思考、绿=掌握/下一步；
+ * 胶囊 rounded-full 用于标签/术语/关键词/编号/按钮；仍禁 AI 紫渐变与路由动画。
+ */
+@theme {
+  --color-paper: #f6efdf;
+  --color-surface: #fffbf2;
+  --color-sunken: #f1e8d2;
+  --color-ink: #33402e;
+  --color-ink-soft: #4a5642;
+  --color-muted: #7d8471;
+  --color-line: #e2d7bd;
+  --color-line-strong: #c9b98f;
+  --color-accent: #4a7fa5;
+  --color-accent-hover: #35617f;
+  --color-accent-soft: #e3edf4;
+  --color-accent-line: #4a7fa5;
+
+  --color-mastery-unknown: #8a8f7e;
+  --color-mastery-blurry: #c07a2c;
+  --color-mastery-understood: #3f7d4e;
+  --color-mastery-applied: #4a7fa5;
+  --color-mastery-confused: #b3402e;
+
+  --color-danger: #b3402e;
+  --color-danger-soft: #f8e7e0;
+  --color-warning: #c07a2c;
+  --color-warning-soft: #fbf0da;
+  --color-success: #3f7d4e;
+  --color-success-soft: #e2efe4;
+  --color-teal: #3f7d4e;
+  --color-teal-soft: #e2efe4;
+  --color-teal-line: #3f7d4e;
+  --color-rose: #a4553f;
+  --color-rose-soft: #f8e7e0;
+  --color-rose-line: #a4553f;
+  --color-wood: #8a5a33;
+
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "Consolas", monospace;
+
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+
+  --shadow-card: 0 4px 0 #e2d7bd;
+  --shadow-pop: 0 6px 0 #e2d7bd;
+
+  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+
+  /* 自定义缓动（内置 easing 偏软，缺乏"有意图"的收尾） */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* ── 克制动效包（Emil 频率门控）：只用于偶发/反馈/状态，不做路由与键盘动画 ── */
+@keyframes kn-peel { from { opacity: 0; transform: translateY(8px) rotate(-0.6deg); } to { opacity: 1; transform: none; } }
+@keyframes kn-sweep { to { background-size: 100% 100%; } }
+@keyframes kn-draw { to { stroke-dashoffset: 0; } }
+@keyframes kn-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes kn-pip { from { transform: rotate(-45deg) scale(0.4); } to { transform: rotate(-45deg) scale(1); } }
+@keyframes kn-pop { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes kn-drawer { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@keyframes kn-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes kn-fade { from { opacity: 0; } to { opacity: 1; } }
+@layer components {
+  /*
+   * 知识树「按缩放显示标签」（用户 m05020：缩小的时候不用显示每个知识点的名字，放大后再显示）。
+   * 缩小到 62% 以下只留彩色圆点；放大回来、或把鼠标停在某个点上，名字淡入。
+   */
+  .kn-tree-canvas .kn-tree-label { transition: opacity 140ms var(--ease-out); }
+  /*
+   * 标签的「文字光晕」（用户 m05705「线穿过标签文字」→ m05970「这个线怎么是断的，背景问题吧」）。
+   * 早先给标签垫了一块不透明底衬，虽然挡住了穿过的连线，但也在点阵画布上留下一个色块、
+   * 并顺着节点盒的空白宽度把线切成两段。改成 canvas 色的多层 text-shadow：
+   * 只在笔画周围 1–2px 把线柔化掉，其余位置线照常连续，看上去是「从字后面穿过去」。
+   */
+  .kn-tree-label {
+    text-shadow:
+      0 0 2px var(--color-surface),
+      0 0 2px var(--color-surface),
+      0 1px 0 var(--color-surface),
+      0 -1px 0 var(--color-surface),
+      1px 0 0 var(--color-surface),
+      -1px 0 0 var(--color-surface);
+  }
+  .kn-tree-canvas[data-labels='off'] .kn-tree-label { opacity: 0; }
+  .kn-tree-canvas[data-labels='off'] .react-flow__node:hover .kn-tree-label { opacity: 1; }
+  /*
+   * 难度刻度（m06170）跟着标签一起按缩放隐藏，否则缩小时只剩一排竖条，反而更乱。
+   * m06609 用户：「这个难度也应该…跟节点一样的缩小时忽略，放大之后跟节点名称一块显示」——
+   * 延伸点曾经用 Tailwind 的 opacity-70 做弱化，而 utilities 层晚于本层（components），
+   * 0.7 会盖掉这里的 opacity: 0，导致缩小时名字没了、刻度还亮着。
+   * 所以弱化档也写成本层的类（.kn-tree-diff-dim），隐藏规则的选择器权重更高，能压过它。
+   */
+  .kn-tree-canvas .kn-tree-diff { transition: opacity 140ms var(--ease-out); }
+  .kn-tree-canvas .kn-tree-diff-dim { opacity: 0.7; }
+  .kn-tree-canvas[data-labels='off'] .kn-tree-diff { opacity: 0; }
+  .kn-tree-canvas[data-labels='off'] .react-flow__node:hover .kn-tree-diff { opacity: 1; }
+
+  /*
+   * 「回到上次学习点」（m07036）：定位到的节点脉冲三下，明确告诉用户「就是这个」。
+   * 只闪 box-shadow（不碰 transform / 尺寸），避免和布局、连线端点打架。
+   */
+  @keyframes kn-tree-flash-ring {
+    0% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 55%, transparent); }
+    60% { box-shadow: 0 0 0 12px color-mix(in srgb, var(--color-accent) 0%, transparent); }
+    100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 55%, transparent); }
+  }
+  .kn-tree-flash {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 55%, transparent);
+    animation: kn-tree-flash-ring 900ms var(--ease-out) 3;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .kn-tree-flash { animation: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 45%, transparent); }
+  }
+
+  /*
+   * sticky 顶栏的「不透明横带」（用户 m04942：滚动时正文从胶囊上方 12px 缝里露出来、被视口切掉半截字）。
+   * 用与 body 相同的纸底 + 同参数点阵、background-attachment: fixed，保证和页面底纹无缝衔接；
+   * 暗色主题在下面单独覆盖点阵颜色。
+   */
+  .kn-topbar {
+    background-color: var(--color-paper);
+    background-image: radial-gradient(#eadfc6 1.2px, transparent 1.2px);
+    background-size: 26px 26px;
+    background-attachment: fixed;
+  }
+
+  /* 弹层/模态：从触发点或中心缩放进入 */
+  .anim-pop { animation: kn-pop 200ms var(--ease-out) both; }
+  .anim-pop-sm { animation: kn-pop 160ms var(--ease-out) both; }
+  /* 抽屉：右侧滑入 */
+  .anim-drawer { animation: kn-drawer 280ms var(--ease-drawer) both; }
+  /* 内容/消息：轻微上浮淡入（防突兀） */
+  .anim-rise { animation: kn-rise 240ms var(--ease-out) both; }
+  .anim-fade { animation: kn-fade 180ms var(--ease-out) both; }
+  /* 按压反馈：界面"听见"了点击 */
+  .pressable { transition: transform 120ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), box-shadow 150ms var(--ease-out); }
+  .pressable:active { transform: scale(0.98); }
+  /* A·手账营地动效包（2026-12-08 用户定 A）：peel 入场 / 荧光笔扫过 / 手绘下划线 / 斜纹流动 / 交叉淡入 / pip pop */
+  .peel-in { animation: kn-peel 200ms var(--ease-out) both; }
+  .sweep-accent, .sweep-teal { background-color: transparent; background-repeat: no-repeat; background-position: 0 60%; background-size: 0% 100%; animation: kn-sweep 240ms var(--ease-out) 120ms forwards; }
+  .sweep-accent { background-image: linear-gradient(100deg, transparent 0 2%, var(--color-accent-soft) 2% 98%, transparent 98%); }
+  .sweep-teal { background-image: linear-gradient(100deg, transparent 0 2%, var(--color-teal) 2% 98%, transparent 98%); }
+  .kn-uline { position: absolute; left: 0; bottom: -4px; width: 100%; height: 8px; overflow: visible; }
+  .kn-uline path { stroke-dasharray: 130; stroke-dashoffset: 130; animation: kn-draw 320ms var(--ease-out) 250ms forwards; }
+  .xp-stripe { position: absolute; inset: 0; background: repeating-linear-gradient(45deg, var(--xp-c) 0 8px, color-mix(in srgb, var(--xp-c) 65%, var(--color-paper)) 8px 16px); }
+  .kn-crossfade { animation: kn-fade 160ms var(--ease-out) both; }
+  .pip-pop { animation: kn-pip 220ms var(--ease-pop) both; }
+  .kn-note { font-family: KaiTi, STKaiti, "Kaiti SC", cursive; }
+  /* 胶囊 hover：轻微上浮，"拿得起"的手感 */
+  .capsule { transition: transform 150ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out); }
+  .capsule:hover { transform: translateY(-1px); }
+  /* 正文内联胶囊的光学对齐：vertical-align: middle 按 x-height 居中，中文方块字的墨迹中心比这个基准高约 1.5px，
+     胶囊不加补偿就会在整行字里"沉"下去（用户 2026-12-08 m02837「这些胶囊有点歪」实测 Δ=+1.67px，见 OUTLINE §12.al）。
+     用 position+top 而不是 transform：transform 已被 hover 上浮占用，混用会让 hover 时跳得更狠。 */
+  .kn-capsule { position: relative; top: -1.5px; }
+  /* 列表/章节交错上浮：一批内容"落"到纸上，而不是整块砸出来 */
+  .kn-stagger > * { animation: kn-rise 260ms var(--ease-out) both; }
+  /* 非均匀间隔（choreograph：均匀 stagger 读作"滴答"而非编排） */
+  .kn-stagger > *:nth-child(2) { animation-delay: 50ms; }
+  .kn-stagger > *:nth-child(3) { animation-delay: 110ms; }
+  .kn-stagger > *:nth-child(4) { animation-delay: 160ms; }
+  .kn-stagger > *:nth-child(5) { animation-delay: 200ms; }
+  .kn-stagger > *:nth-child(6) { animation-delay: 230ms; }
+  .kn-stagger > *:nth-child(7) { animation-delay: 260ms; }
+  .kn-stagger > *:nth-child(8) { animation-delay: 280ms; }
+  .kn-stagger > *:nth-child(n+9) { animation-delay: 300ms; }
+  /* 营地贴纸：2px 墨边 + 硬投影（G3 cozy） */
+  .sticker { border-width: 2px; border-color: color-mix(in srgb, var(--color-ink) 70%, transparent); }
+  /* XP 条斜纹填充 */
+  .xp-fill { background: repeating-linear-gradient(45deg, var(--xp-c) 0 8px, color-mix(in srgb, var(--xp-c) 65%, var(--color-paper)) 8px 16px); }
+  /* 正文列表行：圆点胶囊 / 编号胶囊（ol 用 CSS counter，li 不拿 index） */
+  .kn-ul > .kn-li::before { content: ""; flex: none; margin-top: 0.72em; height: 6px; width: 6px; border-radius: 999px; background: var(--color-accent); }
+  .kn-ol { counter-reset: kn-ol; }
+  .kn-ol > .kn-li { counter-increment: kn-ol; }
+  .kn-ol > .kn-li::before { content: counter(kn-ol); flex: none; margin-top: 0.3em; display: flex; align-items: center; justify-content: center; height: 22px; width: 22px; border-radius: 999px; background: var(--color-warning-soft); color: var(--color-warning); font-size: 12px; font-weight: 600; }
+  /* 游戏化硬投影：候选/主按钮"按下去"的手感（G1 HUD） */
+  .chip-quest { box-shadow: 0 3px 0 var(--color-line); }
+  .btn-solid { box-shadow: 0 3px 0 var(--color-line); }
+  .btn-solid:active { box-shadow: 0 1px 0 var(--color-line); }
+}
+
+@keyframes pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+    /* 顶栏是 sticky 悬浮胶囊：锚点/键盘聚焦滚动要在它下方留出位置，别把目标行藏在栏下面 */
+    scroll-padding-top: 6.5rem;
+  }
+  body {
+    @apply bg-paper text-ink font-sans antialiased;
+    margin: 0;
+    line-height: 1.75;
+    font-feature-settings: "cv02", "cv03", "cv04";
+    font-variant-numeric: tabular-nums;
+    /* 营地纸底：点阵格纹，固定不随滚动 */
+    background-image: radial-gradient(#eadfc6 1.2px, transparent 1.2px);
+    background-size: 26px 26px;
+    background-attachment: fixed;
+    min-height: 100vh;
+  }
+  h1, h2, h3, h4 {
+    @apply font-bold text-ink;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+  ::selection {
+    background: var(--color-accent-soft);
+    color: var(--color-accent-hover);
+  }
+  button, [role="button"] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  /* 细滚动条，纸感 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+  *::-webkit-scrollbar { width: 10px; height: 10px; }
+  *::-webkit-scrollbar-thumb {
+    background: var(--color-line-strong);
+    border-radius: 999px;
+    border: 3px solid transparent;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/*
+ * 暗色主题（设置 → 主题 = 墨黑）。
+ * 组件全部用 token 类（bg-paper / text-ink / border-line…），所以只覆盖 CSS 变量就能整站换色，
+ * 不写第二套组件样式，避免两套皮走形。React Flow 的控件、点阵、缩略图同样吃这套 token。
+ */
+[data-theme='dark'] {
+  color-scheme: dark;
+  --color-paper: #1d2419;
+  --color-surface: #262e20;
+  --color-sunken: #2f3827;
+  --color-ink: #ece5d3;
+  --color-ink-soft: #d3ccb8;
+  --color-muted: #9aa08b;
+  --color-line: #3a4430;
+  --color-line-strong: #4a5640;
+  --color-accent: #7fa8c9;
+  --color-accent-hover: #a9c6de;
+  --color-accent-soft: rgba(127, 168, 201, 0.16);
+  --color-accent-line: #7fa8c9;
+  --color-mastery-unknown: #9aa08b;
+  --color-mastery-blurry: #d9a05b;
+  --color-mastery-understood: #7fb069;
+  --color-mastery-applied: #7fa8c9;
+  --color-mastery-confused: #c97b5f;
+  --color-danger: #c97b5f;
+  --color-danger-soft: rgba(201, 123, 95, 0.14);
+  --color-warning: #d9a05b;
+  --color-warning-soft: rgba(217, 160, 91, 0.14);
+  --color-success: #7fb069;
+  --color-success-soft: rgba(127, 176, 105, 0.14);
+  --color-teal: #7fb069;
+  --color-teal-soft: rgba(127, 176, 105, 0.16);
+  --color-teal-line: #7fb069;
+  --color-rose: #c97b5f;
+  --color-rose-soft: rgba(201, 123, 95, 0.14);
+  --color-rose-line: #c97b5f;
+  --color-wood: #b08050;
+  --shadow-card: 0 4px 0 #10150c;
+  --shadow-pop: 0 6px 0 #10150c;
+}
+[data-theme='dark'] body {
+  background-image: radial-gradient(rgba(236, 229, 211, 0.07) 1.2px, transparent 1.2px);
+  background-size: 26px 26px;
+}
+[data-theme='dark'] .kn-topbar {
+  background-image: radial-gradient(rgba(236, 229, 211, 0.07) 1.2px, transparent 1.2px);
+}
+
+[data-theme='dark'] ::selection {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+}
+/* React Flow 自带控件是白底黑字，暗色下要跟着 token 走 */
+.react-flow__controls {
+  box-shadow: var(--shadow-card);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.react-flow__controls-button {
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-ink);
+}
+.react-flow__controls-button:hover { background: var(--color-sunken); }
+.react-flow__controls-button svg { fill: currentColor; }
+.react-flow__minimap { background: var(--color-surface); }
+.react-flow__minimap-mask { fill-opacity: 0.72; }

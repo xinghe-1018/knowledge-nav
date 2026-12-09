@@ -1,0 +1,281 @@
+import { TASK_LABELS } from '../contracts';
+import type { LlmTaskId } from '../tasks';
+import { CONTENT_TASK_PROMPTS } from './tasksContent';
+
+/**
+ * T1–T10 的 prompt 全文（OUTLINE §7.2）。
+ *
+ * 分工：T1–T4 在本文件（M1）；T5–T10 在 ./tasksContent.ts（M2/M5 补齐），
+ * 这里把两份合并成完整的 TASK_PROMPT_SPECS，网关只认 TASK_PROMPT_SPECS。
+ *
+ * - spec.system = 该任务的角色 + 硬规则（buildMessages 会再拼通用 SYSTEM_PROMPT_BASE 与任务标签）；
+ * - spec.render = 把 input 渲染成人类可读的指令段，必须带上具体字段值（不是只 JSON.stringify）。
+ */
+export interface TaskPromptSpec {
+  system: string;
+  render: (input: unknown) => string;
+}
+
+type Dict = Record<string, unknown>;
+
+function asDict(input: unknown): Dict {
+  return typeof input === 'object' && input !== null ? (input as Dict) : {};
+}
+
+function readText(value: unknown, fallback = '（未提供）'): string {
+  return typeof value === 'string' && value.length > 0 ? value : fallback;
+}
+
+function readNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function readStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === 'string' && item.length > 0);
+}
+
+/** 原文引用块：让模型看清「只能逐字复制这一段」。 */
+function quotedBlock(text: string): string {
+  return ['<<<', text, '>>>'].join('\n');
+}
+
+function listOrNone(items: string[], none = '（无）'): string {
+  return items.length > 0 ? items.join('、') : none;
+}
+
+/* ---------------------------------- T1 ---------------------------------- */
+
+/** §6.7 深度上限：settings.directionMaxDepth 默认 3（0 = 学科方向本身）。 */
+const DIRECTION_MAX_DEPTH = 3;
+
+const T1_SYSTEM = [
+  '你是「知识导航」学习助手的「方向分解」模块（T1）。',
+  '唯一职责：把一个学习大方向拆成真实存在的下一层学科子方向，供用户逐级选择。',
+  '',
+  '硬规则：',
+  '1) 非叶子时给出 6–10 个真实子方向；leaf=true 时必须返回空数组 subDirections: []，一个都不许编。',
+  '2) 深度上限：输入 maxDepth（缺省 3）就是本会话允许的最大深度；depth ≥ maxDepth 时必须 leaf=true（不再细分）；depth < maxDepth 时给出 6–10 个真实子方向。',
+  '3) 严禁用「父 label + 通用后缀」拼假子方向：不得把 基础 / 核心理论 / 方法与技术 / 应用领域 / 前沿方向 / 交叉学科 / 工具与实践 / 经典案例 这类词缀接到 direction 后面造词（例：禁止「机器学习基础」「机器学习应用领域」这种假子方向）。',
+  '4) 子方向必须是真实学科分支（如 机器学习 → 监督学习 / 无监督学习 / 强化学习），而不是对同一方向的叙述视角（「机器学习的方法论」「机器学习的要点」这类视角不是子方向）。',
+  '5) canonicalKey 规则：中文原字保留、英文小写、去空格与标点（等价 canonicalKeyOf(label)）；每个 child 的 canonicalKey 不得等于父方向 direction 的 canonicalKey，兄弟之间也不得重复。',
+  '6) 没有真实子方向就 leaf=true，不要为了凑 6 个编造。',
+  '7) 只输出 JSON：{subDirections:[{label,canonicalKey,summary,granularity:1}], leaf}，不输出解释、不要 Markdown 代码块。',
+].join('\n');
+
+const t1Spec: TaskPromptSpec = {
+  system: T1_SYSTEM,
+  render: (input) => {
+    const data = asDict(input);
+    const direction = readText(data.direction, '（未提供方向）');
+    // 缺 depth/maxDepth 时按 0 / 3 处理（网关校验前也会走这里，保持容错）。
+    const depth = readNumber(data.depth) ?? 0;
+    const maxDepth = readNumber(data.maxDepth) ?? DIRECTION_MAX_DEPTH;
+    const depthLine =
+      depth >= maxDepth
+        ? 'depth = ' + depth + ' 已达深度上限 ' + maxDepth + '：本层必须输出 leaf=true 且 subDirections=[]（空数组），不得再生成任何子方向。'
+        : 'depth = ' + depth + ' 未达上限 ' + maxDepth + '：请给出 6–10 个真实学科子方向（leaf=false）。';
+    const leafLine =
+      depth >= maxDepth
+        ? '本层不允许再细分，也不要用通用后缀凑数。'
+        : '若该方向在真实学科体系中确实没有更细的分支，也允许 leaf=true（subDirections=[]），不要为了凑数量编造。';
+
+    return [
+      '任务：为方向「' + direction + '」生成下一层子方向。',
+      '',
+      '- direction（当前方向）：' + direction,
+      '- depth（当前细分深度，0 = 学科方向本身）：' + depth,
+      '- maxDepth（本会话深度上限，由设置给出）：' + maxDepth,
+      '',
+      '深度判定：',
+      depthLine,
+      leafLine,
+      '',
+      '再确认三条：',
+      '1) 每个子方向必须是真实学科分支，不是对同一方向的视角；',
+      '2) 不得用「父 label + 基础/核心理论/方法与技术/应用领域」这类通用后缀拼造子方向；',
+      '3) 每个 child 的 canonicalKey 不得等于父方向「' + direction + '」的 canonicalKey，兄弟之间也不得重复。',
+      '',
+      '只输出 JSON：{"subDirections":[{"label","canonicalKey","summary","granularity":1}],"leaf":false|true}。',
+    ].join('\n');
+  },
+};
+
+/* ---------------------------------- T2 ---------------------------------- */
+
+const T2_SYSTEM = [
+  '你是「知识导航」学习助手的「自述诊断」模块（T2）。',
+  '唯一职责：从用户的学习自述原文中抽取概念断言，交给用户逐条确认。',
+  '',
+  '硬规则：',
+  '1) claim 四档含义：',
+  '   - knows = 用户明确表示学过 / 会 / 掌握；',
+  '   - fuzzy = 学过但记不清 / 只记得一点 / 不太熟；',
+  '   - confused = 明确表示混淆、搞混、理解错了；',
+  '   - missing = 用户明说没学过 / 没接触过 / 完全不会。',
+  '2) 每条 quote 必须是用户自述原文的原文子串（即原文中连续的一段），必须逐字复制：不得改写、不得纠错、不得拼接、不得跨句拼接；原文没有的表述不能出现在 quote 里。',
+  '3) 每条 extracted 含 canonicalKey / label / claim / quote；canonicalKey 由 label 归一化得到（中文原字、英文小写、去空格与标点）。',
+  '4) 只抽取用户自述里真实提到的概念，不要扩展到没提到的概念；最多 20 条。',
+  '5) 只输出 JSON：{"extracted":[{"canonicalKey","label","claim","quote"}]}，不输出解释、不要 Markdown 代码块。',
+].join('\n');
+
+const t2Spec: TaskPromptSpec = {
+  system: T2_SYSTEM,
+  render: (input) => {
+    const data = asDict(input);
+    const direction = readText(data.direction, '（未提供方向）');
+    const selfReport = readText(data.selfReport, '（未提供自述）');
+
+    return [
+      '任务：从用户自述中抽取概念断言（方向：' + direction + '）。',
+      '',
+      '- direction（方向）：' + direction,
+      '- selfReport（用户自述原文，逐字未改动，共 ' + selfReport.length + ' 字）：',
+      quotedBlock(selfReport),
+      '',
+      '抽取要求：quote 只能从 <<< 与 >>> 之间逐字复制一段连续原文；不得改写、不得拼接、不得跨句拼接。',
+      '只输出 JSON：{"extracted":[{"canonicalKey","label","claim","quote"}]}，claim ∈ knows/fuzzy/confused/missing。',
+    ].join('\n');
+  },
+};
+
+/* ---------------------------------- T3 ---------------------------------- */
+
+/** OUTLINE §6.1 难度档语义（1–5）。 */
+const DIFFICULTY_SEMANTICS: Record<number, string> = {
+  1: '识记/辨认',
+  2: '理解/解释',
+  3: '应用/单步',
+  4: '分析/多步',
+  5: '边界/前置深挖',
+};
+
+function renderQuizHistory(history: unknown): string {
+  if (!Array.isArray(history) || history.length === 0) return '  （无，这是第一题）';
+  return history
+    .map((item, index) => {
+      const entry = asDict(item);
+      const parts = [
+        'id=' + readText(entry.id),
+        'difficulty=' + (readNumber(entry.difficulty) ?? '?'),
+        'type=' + readText(entry.type, '?'),
+        'verdict=' + readText(entry.verdict, '未判定'),
+      ];
+      if (typeof entry.answer === 'string' && entry.answer.length > 0) parts.push('answer=' + entry.answer);
+      return '  ' + (index + 1) + ') ' + parts.join(' · ');
+    })
+    .join('\n');
+}
+
+const T3_SYSTEM = [
+  '你是「知识导航」学习助手的「测量出题」模块（T3）。',
+  '唯一职责：按给定难度为指定概念出一道题；一次只出一题。',
+  '',
+  '硬规则：',
+  '1) 一次只出一题，输出就是 QuizItem 本身（不要包一层 {"item": ...}）。',
+  '2) difficulty 语义：1 识记/辨认；2 理解/解释；3 应用/单步；4 分析/多步；5 边界/前置深挖。difficulty 必须与输入完全一致。',
+  '3) 题型配比（长期默认）：mcq 60% / true-false 20% / short 20%；同一概念不要连续出同一题型。',
+  '4) 排除：testedConcepts 里列出的概念不得再作为目标——但本次 targetConcept 除外（它就是本题目标）；已判 confused（或同一概念两次 wrong）的概念不得再考，改考其前置概念。',
+  '5) 前置：答错时下一题要转向 prerequisiteKey 指向的前置概念；prerequisiteKey 必须是真实存在的前置概念，没有真实前置就省略该字段，严禁用「概念 + 基础」这类拼接造词。',
+  '6) 选项与答案：mcq 必须 4 个互斥选项且 answer 必须是选项之一；true-false 的 options 必须固定为 ["正确","错误"]（顺序不可变）且 answer 只能是 "true" / "false"；short 不填 options。',
+  '7) 只输出 JSON：{id,difficulty,type,targetCanonicalKey,prompt,options?,answer,explanation,prerequisiteKey?}，不输出解释、不要 Markdown 代码块。',
+  '8) 选项位置：mcq 正确选项的位置必须分散（不要总放在第一个/A）；四个选项长度与语气相近，不让正确项靠篇幅露馅。',
+].join('\n');
+
+const t3Spec: TaskPromptSpec = {
+  system: T3_SYSTEM,
+  render: (input) => {
+    const data = asDict(input);
+    const direction = readText(data.direction, '（未提供方向）');
+    const targetConcept = readText(data.targetConcept, '（未提供目标概念）');
+    const difficulty = readNumber(data.difficulty) ?? 2;
+    const semantics = DIFFICULTY_SEMANTICS[difficulty] ?? '未定义';
+    const ability = readNumber(data.ability);
+    const testedConcepts = listOrNone(readStringArray(data.testedConcepts));
+
+    return [
+      '任务：为概念「' + targetConcept + '」出一道 difficulty=' + difficulty + ' 的题（一次只出一题）。',
+      '',
+      '- direction（方向）：' + direction,
+      '- targetConcept（目标概念）：' + targetConcept,
+      '- difficulty：' + difficulty + '（' + difficulty + ' = ' + semantics + '）',
+      ability === undefined
+        ? '- ability（用户当前能力参考档）：未提供'
+        : '- ability（用户当前能力参考档，供你把握整体水平，不要直接当成本题难度）：' + ability,
+      '- history（已答历史，按作答顺序）：',
+      renderQuizHistory(data.history),
+      '- testedConcepts（已考过/已停止的概念，不得再作为目标；本次 targetConcept 本身除外）：' + testedConcepts,
+      '',
+      '出题要求：',
+      '1) testedConcepts 中的概念不得再考（本次 targetConcept 除外）；已判 confused 或同一概念两次 wrong 的概念也不得再考；',
+      '2) 需要转向真实前置概念时用 prerequisiteKey；没有真实前置就省略该字段，不要造词；',
+      '3) 只输出一道 QuizItem 的 JSON（不要包一层 {"item": ...}）。',
+    ].join('\n');
+  },
+};
+
+/* ---------------------------------- T4 ---------------------------------- */
+
+const T4_SYSTEM = [
+  '你是「知识导航」学习助手的「简答判分」模块（T4）。',
+  '唯一职责：对照参考答案给用户的简答判分。',
+  '',
+  '判分 rubric：',
+  '1) correct：核心要点齐全，只有措辞/语序/同义表达的差异；confidence 0–1 表示判分把握。',
+  '2) partial：答对了一部分要点但缺关键点；feedback 必须指出缺的是哪一点。',
+  '3) wrong：核心要点错误，或完全没答到。',
+  '4) 不因措辞、语序、繁简、同义表达差异判错；只看语义是否覆盖参考答案的要点。',
+  '5) feedback 不超过 80 字，直接说缺什么 / 为什么错，不重复题干。',
+  '6) 用户答案为空或只有「不会」时 verdict=wrong、confidence=1。',
+  '7) 只输出 JSON：{"verdict","confidence","feedback"}，verdict ∈ correct/partial/wrong，不输出解释、不要 Markdown 代码块。',
+].join('\n');
+
+const t4Spec: TaskPromptSpec = {
+  system: T4_SYSTEM,
+  render: (input) => {
+    const data = asDict(input);
+    const question = readText(data.question, '（未提供题目）');
+    const referenceAnswer = readText(data.referenceAnswer, '（未提供参考答案）');
+    const userAnswer = readText(data.userAnswer, '（用户未作答）');
+
+    return [
+      '任务：给下面这道简答题判分。',
+      '',
+      '- question（题干）：' + question,
+      '- referenceAnswer（参考答案）：' + referenceAnswer,
+      '- userAnswer（用户答案）：',
+      quotedBlock(userAnswer),
+      '',
+      '判分要求：只按语义覆盖打分；措辞差异不算错；partial 必须指出缺哪一点；feedback 不超过 80 字。',
+      '只输出 JSON：{"verdict":"correct|partial|wrong","confidence":0-1,"feedback":"≤80 字"}。',
+    ].join('\n');
+  },
+};
+
+/* ---------------------------- T5–T10 通用兜底 ---------------------------- */
+
+/**
+ * 通用兜底：只在某个任务没有专属 prompt 时使用（当前 T1–T10 均已补齐）。
+ * 保留它是为了让新增任务在补 prompt 之前仍能跑通 mock/真实模型。
+ */
+function universalSpec(task: LlmTaskId): TaskPromptSpec {
+  return {
+    system: '当前任务：' + task + '（' + TASK_LABELS[task] + '）。按输入给出的字段完成任务，并输出符合任务 schema 的 JSON。',
+    render: (input) =>
+      '输入 JSON：\n' + JSON.stringify(input, null, 2) + '\n\n请输出符合任务 schema 的 JSON（不要 Markdown 代码块，不要额外字段）。',
+  };
+}
+
+export const TASK_PROMPT_SPECS: Record<LlmTaskId, TaskPromptSpec> = {
+  T1: t1Spec,
+  T2: t2Spec,
+  T3: t3Spec,
+  T4: t4Spec,
+  T5: CONTENT_TASK_PROMPTS.T5 ?? universalSpec('T5'),
+  T6: CONTENT_TASK_PROMPTS.T6 ?? universalSpec('T6'),
+  T7: CONTENT_TASK_PROMPTS.T7 ?? universalSpec('T7'),
+  T8: CONTENT_TASK_PROMPTS.T8 ?? universalSpec('T8'),
+  T9: CONTENT_TASK_PROMPTS.T9 ?? universalSpec('T9'),
+  T10: CONTENT_TASK_PROMPTS.T10 ?? universalSpec('T10'),
+  T11: CONTENT_TASK_PROMPTS.T11 ?? universalSpec('T11'),
+};

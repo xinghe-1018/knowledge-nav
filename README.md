@@ -1,0 +1,82 @@
+# Knowledge Navigator（知识导航）
+
+LLM 驱动的「关键词节点导航」学习助手——先诊断你的认知边界，再由你自主选关键词下钻/发散，形成可导出、可导入续学的个人知识谱系。**纯前端本地 Web 应用，无后端、无遥测，apiKey 只存本机。**
+
+**状态**：成品。M0–M5 引擎全部实现并接进 UI，验收修复完成。默认 `mockMode = true`，T1–T10 全流程用确定性假数据即可跑通（不烧 token）；接真模型只需在设置页关闭 mock 并填 baseUrl / apiKey / model。
+
+## 文档
+- [DESIGN.md](DESIGN.md) — 设计系统（暖纸底 / 墨黑 / 语义多色，胶囊化胶囊组件与动效口径）
+
+> 内部施工文档（项目书、Agent 施工守则、进度流水、需求源对话）不随本仓库公开。
+
+## 快速开始
+```bash
+npm install
+npm run dev        # http://localhost:5173
+```
+
+- 默认 mock 模式：无需 apiKey，入口→细分方向→自述/小测→边界报告→关键词节点→候选下钻/刷新→术语弹窗/详细→知识树→导出/导入 全链路可走。
+- 真模型：设置页关闭 mockMode，填 Base URL（默认 `https://api.deepseek.com`）/ API Key / Model（默认 `deepseek-chat`）。网关走 Vercel AI SDK：默认 `@ai-sdk/deepseek`，自定义端点走 `@ai-sdk/openai-compatible`（OUTLINE §7.1 / §16.1）。
+- 数据持久化在本机 IndexedDB（Dexie）：工作副本自动保存（2s debounce + 页面隐藏时 flush），刷新/重开不丢；导出为规范化 JSON（含 SHA-256 校验，**绝不含 apiKey**），可导入续学。
+
+## 命令
+| 命令 | 作用 |
+|---|---|
+| `npm run dev` | 本地开发（Vite） |
+| `npm run build` | `tsc --noEmit` + 生产构建（路由级代码分割 + 按包 manualChunks） |
+| `npm run typecheck` | 只做 TypeScript 检查（根 `tsconfig.json`） |
+| `npm run preview` | 预览生产构建 |
+| `npm run test` | vitest 单测（528 例 / 50 文件） |
+| `npm run test:watch` | vitest watch |
+| `npm run test:e2e` | Playwright e2e（46 例；先 `npx playwright install chromium`，或用系统 Edge） |
+
+## 核心交互（对应硬约束）
+- **双入口**（H1）：自述印象 → 模型抽取 → 小测量确认边界；或直接选方向 → 小测量。两条路都以第一步所选最深方向为基准。
+- **方向逐级细分**（§6.7）：T1 方向分解，depth 上限默认 3（设置 1–4），到叶子停止；禁止「父 label + 后缀」拼造子方向。
+- **自适应小测量**（§6.1）：对升错降/转真实前置，收敛知识边界而非打分；Elo 在线校准（M1），BKT 可切换（M5）。
+- **候选只是预节点**（H4）：模型给候选关键词，点击才懒生成内容；同缓存键命中不重烧 token。
+- **刷新 = 整批全换**（H5）：方向与粒度都换，可见批与历史批恒 disjoint（本地过滤兜底）。
+- **回退只退视图**（H6）：viewStore 压栈/回退永不修改认知状态与学习记录。
+- **术语简介弹窗不压栈**（H8），「详细」页压栈（H9）；正文内更细关键词点击下钻压栈（H10）。
+- **谱系 = 插件内工作副本**实时更新；用户确认 → 导出本地 JSON（数据层）；导入先问覆盖/合并，合并冲突逐项确认（H13）。
+- **正确率分级**（§8）：v1 来源标注 + 置信度 + 高风险 disputed 提示 + 用户纠错；T10 自检；v2 规划 RAG。
+
+## 代码结构
+- `src/types/` — OUTLINE §5 全量数据模型：zod schema 为唯一来源，类型 `z.infer` 派生；`factories.ts` 新建默认值与导出用设置（显式挑字段，杜绝 apiKey 泄漏）。
+- `src/lib/` — `canonicalKey` 概念键归一化（§6.6，符号词化保证 C++/C#/C 不并键）、id 生成、全局常量、`appNav` 路由映射。
+- `src/stores/` — `settingsStore`（§3.2 默认参数，update 过 zod）、`viewStore`（视图栈上限 50，永不碰认知状态）、`cognitionStore`（节点/边/谱系状态/批次/测量记录/合并）。
+- `src/services/` — 业务引擎：
+  - `llm/`：`contracts.ts`（T1–T10 输入/输出 zod + 跨字段契约）、`gateway.ts`（输入校验→缓存→AI SDK generateObject/streamObject→输出校验→修复重试 ≤2→降级；网络退避；超时/取消分类；bypassCache）、`providers/`（aiSdk / mock）、`mock/fixtures.ts`（确定性假数据，真实相关概念表）、`cache.ts`（Memory + Persistent 写穿 Dexie）、`cost.ts`、`prompts/`。
+  - 测量：`elo.ts` / `bkt.ts` / `quizEngine.ts` / `selfReport.ts` / `measurement.ts`。
+  - 导航：`markup.ts`（`[[term:key|文本]]`/`[[kw:key|文本]]` 无损切段）、`candidateEngine.ts` / `candidateSelection.ts` / `nodeContent.ts` / `termLookup.ts` / `contentGuard.ts` / `dedupe.ts` / `viewNavigator.ts`。
+  - 谱系/树：`genealogy.ts` / `knowledgeTree.ts` / `treeLayout.ts`（elkjs mrtree + 纯 TS tidy 降级）。
+  - 持久化：`persistence/db.ts`（Dexie 11 表，含 llmCache）、`autoSave.ts`、`exportImport.ts`、`mergeEngine.ts`（planMerge 冲突裁决 + 覆盖前备份 3 份 + listBackups/restoreFromBackup）。
+  - 装配/打磨：`backend.ts`（`initializeBackend()` 一次装配：恢复→自动保存→缓存 hydrate→离线监听）、`budget.ts` / `offline.ts`。
+- `src/pages/` — 7 功能页（Entry / Onboarding / Quiz / Node / Term / Tree / Settings）+ NotFound，全部 `React.lazy` 路由级分割。
+- `src/components/` — 通用组件库（Button/Card/Chip/Badge/Field/Skeleton/三态 StateViews/MasteryDot/PageHeader/MarkdownView/Icon/TermPopover/GenealogyDrawer 等）+ AppLayout。
+- 已采纳组件（§16）：elkjs / fuse.js / fastest-levenshtein / react-markdown + remark-gfm / @xyflow/react / Dexie / zod / Vercel AI SDK。
+
+## 验收（实测）
+- `tsc --noEmit`：0 错。
+- `vitest`：**354 例 / 33 文件全绿**（算法单测 + 契约 + 持久化 + 合并冲突 + 500 节点性能压测 + 回归）。
+- `vite build`：通过；主 chunk ~27kB，elk/flow 仅 /tree 加载，ai/react/vendor/dexie 按包分割。
+- `Playwright e2e`：**46 例全绿**（双入口/细分/测量/候选下钻/刷新交集/回退/术语弹窗与详细/中文 kw 下钻/知识树合并/暗色主题/导入冲突等）。
+- 前端目检：纸白+墨黑+蓝，暗色 `data-theme` 生效，空/错/加载三态齐全，全键盘可达 + skip-link。
+
+## 里程碑进度
+- [x] M0 脚手架 + 全类型 + mock LLM
+- [x] M1 测量（T1–T4，Elo 在线校准）
+- [x] M2 导航核心循环（T5–T9）
+- [x] M3 知识树（elkjs）+ 谱系
+- [x] M4 持久化 + 导入导出（合并冲突逐项确认 + 备份恢复）
+- [x] M5 正确率打磨（BKT 可切换 + 预算 + 离线降级）
+- [x] 成品化：引擎全接进 UI + 验收修复（H13 冲突屏 / §6.6 手动合并 / H8·H10 标记覆盖 / 性能分割 / 审计 MAJOR×9 + MINOR 多数）
+
+## 已知边界
+- 真 DeepSeek 冒烟需用户自己的 apiKey（本仓库不含密钥，验收全程 mock）。
+- elkjs 打包体积较大（~1.4MB，仅知识树页加载）；后续可换更轻布局或 wasm。
+- 500 节点性能压测已做：buildKnowledgeTree + fallback 布局实测 ~5.5ms（`tests/unit/perf.test.ts`，宽松上界 2s 防数量级回归）；浏览器端 ReactFlow 500 节点渲染帧率未单独压测。
+- v2 组件（ts-fsrs / transformers.js / orama / pdf.js）为后续规划。
+
+## 许可
+待定（建议 MIT）。

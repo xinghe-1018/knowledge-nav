@@ -1,0 +1,1569 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * e2e（OUTLINE §12）：mock 模式下走真实业务链路，不依赖任何 /demo 假数据。
+ * 覆盖：入口向导双路径 → 自适应测量 → 边界报告 → 节点内容/候选 → 术语 → 知识树
+ * → 持久化恢复 → 设置/导出导入。全流程不烧真 token（mockMode 默认开）。
+ */
+
+/** 入口页：选方向（可选逐级细分）→ 第 2 步。 */
+async function pickDirection(page: Page, labels: string[] = ['计算机']): Promise<void> {
+  await page.goto('/entry');
+  for (const label of labels) {
+    await page.getByRole('button', { name: label, exact: true }).click();
+    // 详情门（m01661）：点胶囊先出 T11 详情，确认后才进路径
+    await page.getByRole('button', { name: '确认选这个方向' }).click();
+  }
+  await page.getByRole('button', { name: /下一步/ }).click();
+}
+
+/** 自适应测量：逐题作答直到出现边界报告（或提前结束）。 */
+async function answerUntilReport(page: Page): Promise<void> {
+  for (let step = 0; step < 14; step += 1) {
+    if (await page.getByRole('heading', { name: '认知边界报告' }).count()) return;
+
+    const viewReport = page.getByRole('button', { name: '查看边界报告' });
+    if (await viewReport.count()) {
+      await viewReport.first().click();
+      await expect(page.getByRole('heading', { name: '认知边界报告' })).toBeVisible();
+      return;
+    }
+
+    const next = page.getByRole('button', { name: '下一题' });
+    if (await next.count()) {
+      await next.first().click();
+      await expect(next).toHaveCount(0);
+      continue;
+    }
+
+    const end = page.getByRole('button', { name: '结束并看报告' });
+    if (await end.count()) {
+      await end.first().click();
+      await expect(page.getByRole('heading', { name: '认知边界报告' })).toBeVisible();
+      return;
+    }
+
+    const shortAnswer = page.getByLabel('简答作答');
+    if (await shortAnswer.count()) {
+      await shortAnswer.fill('它描述一类问题及其解决思路，需要先明确前提与适用条件。');
+      await page.getByRole('button', { name: '提交' }).click();
+      await expect(page.getByRole('button', { name: '提交' })).toHaveCount(0);
+      continue;
+    }
+
+    const options = page.locator('main div.grid button');
+    if (await options.count()) {
+      await options.first().click();
+      await expect(options.first()).toBeDisabled();
+      continue;
+    }
+    return;
+  }
+}
+
+test.describe('路由与外壳', () => {
+  test('根路径重定向到 /entry', async ({ page }) => {
+    await page.goto('/');
+    await expect(page).toHaveURL(/\/entry$/);
+  });
+
+  test('入口 / 知识树 / 设置 三页可渲染并客户端跳转', async ({ page }) => {
+    await page.goto('/entry');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('入口');
+    await page.getByRole('link', { name: '知识树' }).click();
+    await expect(page).toHaveURL(/\/tree$/);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('知识树');
+    await page.getByRole('link', { name: '设置' }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('设置');
+  });
+
+  test('未知路由显示 404 兜底', async ({ page }) => {
+    await page.goto('/nope');
+    await expect(page.getByText('页面不存在').first()).toBeVisible();
+  });
+
+  test('知识树空态给出回入口的引导', async ({ page }) => {
+    await page.goto('/tree');
+    await expect(page.getByText('知识树还是空的')).toBeVisible();
+  });
+});
+
+test.describe('入口向导（H1 双入口）', () => {
+  test('直选路径：选方向 → 直接小测 → 进入测量页', async ({ page }) => {
+    await pickDirection(page);
+    await expect(page.getByText('基准方向：')).toBeVisible();
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await expect(page).toHaveURL(/\/quiz\?direction=/);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('自适应小测量');
+    await expect(page.getByText('直选路径').first()).toBeVisible();
+    await expect(page.getByText('已答').first()).toBeVisible();
+  });
+
+  test('自述路径：自述 → 抽取概念确认 → 带自述路径进测量', async ({ page }) => {
+    await pickDirection(page, ['数学']);
+    await page.getByRole('button', { name: '用示例填充' }).click();
+    await page.getByRole('button', { name: '进入自述确认' }).click();
+    await expect(page).toHaveURL(/\/onboarding\?direction=/);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('自述确认');
+    await expect(page.getByText(/抽取到的概念/)).toBeVisible();
+    await page.getByRole('button', { name: /确认，开始小测量/ }).click();
+    await expect(page).toHaveURL(/entry=self-report/);
+    await expect(page.getByText('自述路径').first()).toBeVisible();
+  });
+
+  test('方向详情门：点方向先出详细说明，确认后才进路径（m01661）', async ({ page }) => {
+    await page.goto('/entry');
+    await page.getByRole('button', { name: '计算机', exact: true }).click();
+    const region = page.getByRole('region', { name: '方向详情：计算机' });
+    await expect(region).toBeVisible();
+    await expect(region.getByText('你会碰到')).toBeVisible();
+    await expect(region.getByText('打完这关你能')).toBeVisible();
+    // 未确认前不算选中
+    await expect(page.getByText('尚未选择方向')).toBeVisible();
+    await page.getByRole('button', { name: '换一个' }).click();
+    await expect(region).toHaveCount(0);
+    await page.getByRole('button', { name: '计算机', exact: true }).click();
+    await page.getByRole('button', { name: '确认选这个方向' }).click();
+    await expect(region).toHaveCount(0);
+    await expect(page.getByText('已选到')).toBeVisible();
+  });
+
+  test('方向可逐级细分，第二步以所选子方向为基准', async ({ page }) => {
+    await pickDirection(page, ['计算机', '人工智能', '机器学习']);
+    await expect(page.getByText('计算机 / 人工智能 / 机器学习')).toBeVisible();
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await expect(page).toHaveURL(/direction=%E6%9C%BA%E5%99%A8%E5%AD%A6%E4%B9%A0/);
+    await expect(page.getByText('计算机 / 人工智能 / 机器学习').first()).toBeVisible();
+  });
+});
+
+test.describe('测量 → 边界报告 → 内容 → 候选（核心闭环）', () => {
+  test('走完测量并得到可进入的报告，进入节点后出现正文与候选', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await expect(page.getByRole('heading', { name: '认知边界报告' })).toBeVisible();
+    await expect(page.getByText('各概念掌握度')).toBeVisible();
+    await expect(page.getByText('建议从这里开始')).toBeVisible();
+
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page).toHaveURL(/\/node\//);
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+    await expect(page.getByText('继续探索')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '来源' })).toBeVisible();
+    // 辅助理解的例子（m07570）：每个知识点正文前固定一张例子卡（类比 / 实例 / 文字示意）
+    const example = page.locator('[data-example]').first();
+    await expect(example).toBeVisible();
+    await expect(example).toContainText('先看个例子');
+    await expect(example.locator('p').nth(1)).not.toBeEmpty();
+    // 候选卡片：编号 + 关系标签（m08325 删掉「候选只是预节点」那句小字说明）
+    // 游戏化 HUD：XP 条（progressbar）+ 顶栏等级徽章
+    await expect(page.getByRole('progressbar').first()).toBeVisible();
+    await expect(page.getByText(/Lv\.\d/).first()).toBeVisible();
+    const candidate = page.locator('aside button').nth(1);
+    await expect(candidate).toBeVisible();
+  });
+
+  test('点候选生成新节点并压栈，回退可回到上一节点（H6 只退视图）', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.getByText('继续探索')).toBeVisible();
+
+    const candidates = page.locator('aside button').filter({ has: page.locator('span.h-6') });
+    expect(await candidates.count()).toBeGreaterThan(0);
+    const firstLabel = (await page.locator('aside .truncate.text-sm.font-medium').first().innerText()).trim();
+    await candidates.first().click();
+    await expect(page.locator('main h1').first()).toContainText(firstLabel);
+    await expect(page.getByRole('button', { name: '回退' })).toBeVisible();
+    await page.getByRole('button', { name: '回退' }).click();
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+  });
+
+  test('节点页刷新后从本机工作副本恢复（不重生成内容）', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+    await expect(page.getByRole('heading', { name: '来源' })).toBeVisible();
+
+    // write-through（§10）：突变后立刻整页刷新也必须恢复，不靠手动 pagehide/等待掩盖。
+    await page.reload();
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+    await expect(page.getByRole('heading', { name: '来源' })).toBeVisible();
+    await expect(page.getByText('访问').first()).toContainText('次');
+  });
+});
+
+test.describe('快速整页导航不丢工作副本（write-through 回归）', () => {
+  test('进入节点后立刻整页跳知识树/跳回节点，数据仍在', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+    const nodeUrl = page.url();
+
+    // 不等 debounce：立即整页导航（等价于用户快速点链接后刷新/关标签再开）
+    await page.goto('/tree');
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    await expect(page.getByText(/共 \d+ · 已学/)).toBeVisible();
+
+    await page.goto(nodeUrl);
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+    await expect(page.getByRole('heading', { name: '来源' })).toBeVisible();
+  });
+
+  test('改主题后立刻整页导航，暗色与学习记录都保留', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.getByText('继续探索')).toBeVisible();
+
+    await page.goto('/settings');
+    await page.getByLabel('主题').selectOption('dark');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.goto('/entry');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.goto('/tree');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+  });
+});
+
+test.describe('知识树与谱系', () => {
+  test('跑完一次闭环后知识树出现节点与统计', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.getByText('继续探索')).toBeVisible();
+
+    await page.getByRole('link', { name: '知识树' }).click();
+    await expect(page).toHaveURL(/\/tree$/);
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    await expect(page.getByText(/共 \d+ · 已学/)).toBeVisible();
+  });
+
+  test('节点页打开谱系：用「学习记录 / 掌握度分布」，不再混用抽屉与内部口径', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.getByText('继续探索')).toBeVisible();
+
+    await page.getByRole('button', { name: '谱系' }).click();
+    const panel = page.getByRole('complementary', { name: '我的谱系' });
+    await expect(page.getByRole('heading', { name: '我的谱系' })).toBeVisible();
+    await expect(panel.getByText(/学习记录/)).toBeVisible();
+    await expect(panel.getByText(/掌握度分布（共 \d+ 个 · 打开过 \d+ 个）/)).toBeVisible();
+    // 学习记录先给摘要（小测几次·答对几道 / 打开几次），逐条明细折叠在「全部记录」里（m08649）
+    await expect(panel.getByText(/小测 \d+ 次/)).toBeVisible();
+    // 摘要胶囊（上面「看过 · 打开 1 次 · 把握 58%」那行也有同样的字，按胶囊容器定位）
+    await expect(panel.locator('span.rounded-full').filter({ hasText: /打开 \d+ 次/ })).toBeVisible();
+    // 明细默认折叠：文字在 DOM 里但不可见（折叠状态下不该占版面）
+    await expect(panel.getByText('打开了这个知识点')).toBeHidden();
+    await panel.getByText(/全部记录（\d+）/).click();
+    // 展开后是给人看的中文：打开了这个知识点；不出现英文枚举 / θ / 毫秒 / d3 这类内部口径（m08500）
+    await expect(panel.getByText('打开了这个知识点').first()).toBeVisible();
+    await expect(panel.getByText(/抽屉|证据时间线|打开节点内容页|θ=|\d+ms/)).toHaveCount(0);
+    // 面板里只有一个名字：谱系（收起按钮不再写「收起抽屉」）
+    await expect(panel.getByRole('button', { name: '收起谱系' })).toBeVisible();
+    await expect(panel.getByRole('button', { name: '收起抽屉' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('heading', { name: '我的谱系' })).toBeHidden();
+  });
+});
+
+test.describe('知识树层级与密度（m02962）', () => {
+  test('正文关键词下钻会记录父子关系，树上不重叠、标签不被截断', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.getByText('继续探索')).toBeVisible();
+
+    // 点正文里的关键词下钻两次 → 记录父子（原先只建节点、不建边，树里全成孤根）
+    const kw = page.locator('article button.capsule.sweep-teal');
+    if (await kw.count()) {
+      await kw.first().click();
+      await expect(page.locator('main h1').first()).not.toHaveText(/计算机$/);
+      await page.waitForTimeout(800);
+    }
+
+    await page.getByRole('link', { name: '知识树' }).click();
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    await page.waitForTimeout(600);
+
+    // 1) 有层级边（不是一堆互不相干的根）
+    expect(await page.locator('.react-flow__edge').count()).toBeGreaterThan(0);
+
+    // 2) 卡片互不重叠（布局宽度必须等于 DOM 实际宽度，否则同层会压在一起）
+    const boxes = await page.locator('.react-flow__node').evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height };
+      }),
+    );
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+        expect(overlapX > 1 && overlapY > 1).toBe(false);
+      }
+    }
+
+    // 3) 标签没被挤成省略号
+    const truncated = await page.locator('.react-flow__node .truncate').evaluateAll((els) =>
+      els.filter((el) => el.scrollWidth - el.clientWidth > 1).length,
+    );
+    expect(truncated).toBe(0);
+
+    // 4) 范围角标存在（有后代的节点显示 ↓N）
+    await expect(page.getByLabel(/往下还有 \d+ 个概念/).first()).toBeVisible();
+
+    // 5) 层级分类（m03329）：图例在、卡片带 data-tier、卡片上写着层级胶囊
+    await expect(page.getByRole('group', { name: '按层级过滤' })).toBeVisible();
+    const tiers = await page.locator('.react-flow__node [data-tier]').evaluateAll((els) => els.map((el) => el.getAttribute('data-tier')));
+    expect(tiers.length).toBeGreaterThan(0);
+    for (const tier of tiers) {
+      expect(['major-direction', 'minor-direction', 'major-concept', 'minor-concept', 'keyword']).toContain(tier);
+    }
+    // 关系图谱不画层级胶囊：层级名在图例里，节点靠 data-tier + 圆点颜色区分
+    // 页头那段长介绍文字已删（m04513 用户截图要求），把高度让给画布
+    await expect(page.getByText('像关系图谱一样看知识')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1, name: '知识树' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /大方向/ })).toBeVisible();
+    const seenNodeCount = await page.locator('.react-flow__node [data-seen]').count();
+    expect(seenNodeCount).toBeGreaterThan(0);
+
+    // 5b) 掌握度筛选五个胶囊已删（m06717 用户：「这五个在图中完全没有具体表现，如果没有用就删掉」）：
+    // 掌握度只剩「圆点外环」一种表达，筛选交给「全部/已学/薄弱」（薄弱 = 模糊/混淆），不再单列一排胶囊。
+    const lineageChips = await page.getByRole('group', { name: '谱系过滤' }).getByRole('button').allInnerTexts();
+    expect(lineageChips).toEqual(['全部', '已学', '薄弱']);
+    for (const label of ['理解', '会用', '模糊', '混淆', '未测']) {
+      await expect(page.getByRole('button', { name: label, exact: true })).toHaveCount(0);
+    }
+
+    // 6) 颜色只表示层级类型、看没看过用线型（m03677）
+    const seenFlags = await page.locator('.react-flow__node [data-seen]').evaluateAll((els) => els.map((el) => el.getAttribute('data-seen')));
+    expect(seenFlags.length).toBeGreaterThan(0);
+    expect(tiers.length).toBeGreaterThanOrEqual(seenFlags.length);
+    for (const flag of seenFlags) expect(['true', 'false']).toContain(flag);
+    // 图例与统计挪到画布右侧、删掉说明小字与掌握度图例（m05722）
+    await expect(page.getByRole('complementary', { name: '图例' })).toBeVisible();
+    await expect(page.getByText('看没看过（填充）')).toBeVisible();
+    await expect(page.getByText('掌握度（圆点外环）')).toHaveCount(0);
+    await expect(page.getByText(/颜色只表示层级类型/)).toHaveCount(0);
+    const legendLayout = await page.evaluate(() => {
+      const canvas = document.querySelector('.kn-tree-canvas')!.getBoundingClientRect();
+      const aside = document.querySelector('aside[aria-label="图例"]')!.getBoundingClientRect();
+      const stats = document.querySelector('[data-stats-overlay="true"]')!.getBoundingClientRect();
+      return {
+        canvasRight: canvas.right, asideLeft: aside.left, asideRight: aside.right, viewport: window.innerWidth,
+        stats: { left: stats.left, right: stats.right, top: stats.top, bottom: stats.bottom },
+        canvas: { left: canvas.left, right: canvas.right, top: canvas.top, bottom: canvas.bottom },
+      };
+    });
+    expect(legendLayout.asideLeft).toBeGreaterThanOrEqual(legendLayout.canvasRight - 1);
+    expect(legendLayout.asideRight).toBeLessThanOrEqual(legendLayout.viewport);
+    // 统计浮在画布右下角（m05820），不再占右侧栏
+    expect(legendLayout.stats.right).toBeLessThanOrEqual(legendLayout.canvas.right + 1);
+    expect(legendLayout.stats.bottom).toBeLessThanOrEqual(legendLayout.canvas.bottom + 1);
+    expect(legendLayout.stats.left).toBeGreaterThan(legendLayout.canvas.right - 380);
+    expect(legendLayout.stats.top).toBeGreaterThan(legendLayout.canvas.bottom - 160);
+    await expect(page.locator('[data-stats-overlay="true"]').getByText(/共 \d+ · 已学/)).toBeVisible();
+    await expect(page.getByRole('complementary', { name: '图例' }).getByText('统计')).toHaveCount(0);
+    // 标签改用纸色文字光晕压住穿过的连线（m05705 线穿文字 → m05970 底衬色块把线切断、背景露斑）：
+    // 不再有不透明底衬，靠 text-shadow 在笔画周围柔化，所以这里断言光晕在、底衬是透明的。
+    const labelHalos = await page.locator('.react-flow__node .kn-tree-label').evaluateAll((els) =>
+      els.map((el) => ({ halo: getComputedStyle(el).textShadow, bg: getComputedStyle(el).backgroundColor })));
+    expect(labelHalos.length).toBeGreaterThan(0);
+    for (const item of labelHalos) {
+      expect(item.halo).not.toBe('none');
+      expect(item.bg).toBe('rgba(0, 0, 0, 0)');
+    }
+    // 看没看过靠填充表达：没打开过的不再挂眼罩图标（m05540），只有看过的点后面带一个小眼睛（m05288）
+    await expect(page.locator('.react-flow__node').getByText('未看', { exact: true })).toHaveCount(0);
+    const iconPairs = await page.locator('.react-flow__node [data-seen]').evaluateAll((els) =>
+      els.map((el) => [el.getAttribute('data-seen'), el.querySelector('[data-seen-icon]')?.getAttribute('data-seen-icon') ?? null]));
+    expect(iconPairs.length).toBeGreaterThan(0);
+    for (const [seen, icon] of iconPairs) expect(icon).toBe(seen === 'true' ? 'seen' : null);
+    // 关系图谱（m03939）：颜色只表示层级类型，看没看过只改「实心/空心」
+    const unseenDots = await page.locator('.react-flow__node [data-seen="false"] [data-dot]').evaluateAll((els) => els.map((el) => getComputedStyle(el).borderTopStyle));
+    for (const style of unseenDots) expect(style).toBe('dashed');
+    const seenDots = await page.locator('.react-flow__node [data-seen="true"] [data-dot]').evaluateAll((els) => els.map((el) => getComputedStyle(el).borderTopStyle));
+    for (const style of seenDots) expect(style).not.toBe('dashed');
+    await expect(page.getByText('关系图谱', { exact: true })).toBeVisible();
+
+    // 7) 进页面即居中（m04221）：等 fit 动画结束后，左右/上下留白基本相等，且图谱占到画布的一半以上
+    const centering = async () => page.evaluate(() => {
+      const flow = document.querySelector('.react-flow') as HTMLElement | null;
+      if (flow === null) return null;
+      const fr = flow.getBoundingClientRect();
+      const rects = Array.from(document.querySelectorAll('.react-flow__node')).map((el) => {
+        const r = (el as HTMLElement).getBoundingClientRect();
+        return { x: r.x - fr.x, y: r.y - fr.y, w: r.width, h: r.height };
+      });
+      if (rects.length === 0) return null;
+      const x0 = Math.min(...rects.map((r) => r.x)); const y0 = Math.min(...rects.map((r) => r.y));
+      const x1 = Math.max(...rects.map((r) => r.x + r.w)); const y1 = Math.max(...rects.map((r) => r.y + r.h));
+      return {
+        left: x0, right: fr.width - x1, top: y0, bottom: fr.height - y1,
+        fillW: (x1 - x0) / fr.width, fillH: (y1 - y0) / fr.height,
+      };
+    });
+    await expect.poll(async () => {
+      const c = await centering();
+      return c === null ? 999 : Math.max(Math.abs(c.left - c.right), Math.abs(c.top - c.bottom));
+    }, { timeout: 5000 }).toBeLessThanOrEqual(8);
+    const centered = await centering();
+    expect(centered).not.toBeNull();
+    expect(Math.max(centered!.fillW, centered!.fillH)).toBeGreaterThan(0.6);
+    expect(Math.min(centered!.left, centered!.right)).toBeGreaterThanOrEqual(0);
+    expect(Math.min(centered!.top, centered!.bottom)).toBeGreaterThanOrEqual(0);
+
+    // 7) 悬停不能改变取景（m05523 用户「为什么鼠标放上去会自动缩小」）：居中取景不该跟着 hover 重算
+    const viewportStyle = async () => (await page.locator('.react-flow__viewport').getAttribute('style')) ?? '';
+    const beforeHover = await viewportStyle();
+    await page.locator('.react-flow__node').first().hover();
+    await page.waitForTimeout(700);
+    expect(await viewportStyle()).toBe(beforeHover);
+    await page.mouse.move(5, 5);
+
+    // 8) 未看的延伸（m03556）：LLM 给过但没点开的候选 → 右侧虚线节点，点一下就能进内容页
+    const pending = page.locator('[data-pending="true"]');
+    expect(await pending.count()).toBeGreaterThan(0);
+    const pendingLabel = (await pending.first().innerText()).trim();
+    expect(pendingLabel.length).toBeGreaterThan(0);
+    expect(pendingLabel).not.toContain('未看');
+    // 幽灵点本身就是「没看过」，不再额外挂图标（m05540）
+    await expect(page.locator('[data-pending="true"] [data-seen-icon]')).toHaveCount(0);
+    await pending.first().click();
+    await expect(page).toHaveURL(/\/node\//);
+    await expect(page.locator('main h1').first()).toContainText(pendingLabel);
+  });
+});
+
+test.describe('术语详细页（H9 压栈视图）', () => {
+  test('直接打开术语页：简介 + 详细正文 + 来源 + 下钻入口', async ({ page }) => {
+    await page.goto('/term/学习率');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('学习率');
+    await expect(page.getByRole('heading', { name: '来源' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '作为关键词下钻' })).toBeVisible();
+    await page.getByRole('button', { name: '作为关键词下钻' }).click();
+    await expect(page).toHaveURL(/\/node\//);
+    await expect(page.locator('main h1').first()).toContainText('学习率');
+  });
+});
+
+test.describe('设置 / 导出 / 导入（M4）', () => {
+  test('学习参数与 mock 开关可用', async ({ page }) => {
+    await page.goto('/settings');
+    await expect(page.getByRole('switch', { name: 'mock 模式' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByLabel('每批候选数')).toHaveValue('5');
+    await expect(page.getByLabel('方向细分深度上限')).toHaveValue('3');
+    await expect(page.getByLabel('置信度算法')).toHaveValue('elo');
+    await page.getByLabel('置信度算法').selectOption('bkt');
+    await expect(page.getByLabel('置信度算法')).toHaveValue('bkt');
+    await page.getByLabel('置信度算法').selectOption('elo');
+
+    // 主题切换要真的落到 DOM 上（整套配色靠 data-theme 覆盖 token，不写第二套组件样式）
+    await page.getByLabel('主题').selectOption('dark');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.getByLabel('主题').selectOption('light');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+
+  });
+
+  test('厂商预设：openai 预填端点/模型，custom 保留当前值并可手改（刷新后恢复）', async ({ page }) => {
+    await page.goto('/settings');
+    const provider = page.getByLabel('厂商预设（OpenAI 兼容）');
+    await expect(provider).toHaveValue('deepseek');
+    // mock 模式下预设仍可选并预填，输入框也可预填/手改（不烧 token）
+    await expect(page.getByRole('switch', { name: 'mock 模式' })).toHaveAttribute('aria-checked', 'true');
+    await provider.selectOption('openai');
+    await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue('https://api.openai.com/v1');
+    await expect(page.getByLabel('Model', { exact: true })).toHaveValue('gpt-4o-mini');
+
+    // custom：不预填，保留当前值
+    await provider.selectOption('custom');
+    await expect(provider).toHaveValue('custom');
+    await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue('https://api.openai.com/v1');
+    await expect(page.getByLabel('Model', { exact: true })).toHaveValue('gpt-4o-mini');
+
+    // 自定义厂商在 mock 下也能直接手改端点/模型（2026-12-08 用户反馈「自定义模型没法改」）；只改设置，不触发真实调用
+    await expect(page.getByLabel('Base URL', { exact: true })).toBeEnabled();
+    await expect(page.getByLabel('Model', { exact: true })).toBeEnabled();
+    await page.getByLabel('Base URL', { exact: true }).fill('https://my-gateway.example.com/v1');
+    await page.getByLabel('Model', { exact: true }).fill('my-custom-model');
+    await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue('https://my-gateway.example.com/v1');
+    await expect(page.getByRole('switch', { name: 'mock 模式' })).toHaveAttribute('aria-checked', 'true');
+
+    // provider 与手改端点经 localStorage 镜像 / Dexie 恢复，刷新后仍在
+    await page.reload();
+    await expect(provider).toHaveValue('custom');
+    await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue('https://my-gateway.example.com/v1');
+    await expect(page.getByLabel('Model', { exact: true })).toHaveValue('my-custom-model');
+  });
+
+  test('千问 Token Plan 预设预填套餐端点与旗舰模型', async ({ page }) => {
+    await page.goto('/settings');
+    await page.getByLabel('厂商预设（OpenAI 兼容）').selectOption('qwen-token-plan');
+    await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
+    await expect(page.getByLabel('Model', { exact: true })).toHaveValue('qwen4-max');
+  });
+
+  test('测试连接后刷出可访问模型列表（mock 确定性），点胶囊即改 Model', async ({ page }) => {
+    await page.goto('/settings');
+    await page.getByRole('button', { name: '测试连接' }).click();
+    const list = page.getByRole('listbox', { name: '可访问模型列表' });
+    await expect(list).toBeVisible();
+    const options = list.getByRole('option');
+    await expect(options).toHaveCount(3);
+    const target = options.nth(1);
+    const id = ((await target.textContent()) ?? '').trim();
+    await target.click();
+    await expect(page.getByLabel('Model', { exact: true })).toHaveValue(id);
+    await expect(target).toHaveAttribute('aria-selected', 'true');
+    // 换厂商后旧列表立即失效
+    await page.getByLabel('厂商预设（OpenAI 兼容）').selectOption('openai');
+    await expect(list).toHaveCount(0);
+  });
+  test('导出得到校验过的 JSON（文件名规范、不含 apiKey），再导入可合并', async ({ page }) => {
+    // 本机 headless 环境下 chromium 会把任何 blob 下载标成 canceled（合成下载也一样），
+    // saveAs 因此不可用；这里仍走真实的「点导出 → <a download>」链路，只是把 Blob 文本读出来自己落盘。
+    await page.addInitScript(() => {
+      const w = window as unknown as { __exportBlobText?: string | null };
+      w.__exportBlobText = null;
+      const createObjectURL = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = ((obj: Blob | MediaSource) => {
+        if (typeof Blob !== 'undefined' && obj instanceof Blob) {
+          void obj.text().then((text) => {
+            w.__exportBlobText = text;
+          });
+        }
+        return createObjectURL(obj);
+      }) as typeof URL.createObjectURL;
+    });
+
+    await page.goto('/settings');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: '导出', exact: true }).click(),
+    ]);
+    const name = download.suggestedFilename();
+    expect(name).toMatch(/^knowledge-nav-\d{8}-\d{4}\.json$/);
+
+    await expect
+      .poll(async () => page.evaluate(() => (window as unknown as { __exportBlobText?: string | null }).__exportBlobText), { timeout: 10000 })
+      .not.toBeNull();
+    const raw = await page.evaluate(() => (window as unknown as { __exportBlobText?: string | null }).__exportBlobText ?? '');
+    expect(raw.includes('"apiKey"')).toBe(false);
+    const bundle = JSON.parse(raw) as { checksum?: string; schemaVersion?: number; nodes?: unknown[] };
+    expect(bundle.schemaVersion).toBe(1);
+    expect(String(bundle.checksum)).toHaveLength(64);
+
+    const { writeFileSync } = await import('node:fs');
+    const filePath = test.info().outputPath(name);
+    writeFileSync(filePath, raw, 'utf8');
+
+    await page.getByLabel('选择导入文件').setInputFiles(filePath);
+    await expect(page.getByRole('dialog', { name: '导入确认' })).toBeVisible();
+    await expect(page.getByText(/校验通过（schema \/ 版本 \/ checksum）/)).toBeVisible();
+    await page.getByRole('button', { name: '合并导入' }).click();
+    await expect(page.getByText(/已合并：新增/)).toBeVisible();
+  });
+
+  test('默认保存位置可查看/更改，生成内容可导出到该位置（m03170）', async ({ page }) => {
+    await page.goto('/settings');
+    await expect(page.getByText('默认保存位置')).toBeVisible();
+    await expect(page.getByText('浏览器下载目录').first()).toBeVisible();
+
+    // Chromium 支持 File System Access → 给「选择文件夹…」；不支持则必须给出说明，不能是死按钮
+    const chooseFolder = page.getByRole('button', { name: '选择文件夹…' });
+    const unsupported = page.getByText(/不支持选文件夹/);
+    expect((await chooseFolder.count()) + (await unsupported.count())).toBeGreaterThan(0);
+
+    // 未设默认文件夹时，导出生成内容仍走浏览器下载（降级路径不能坏）
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: '导出生成内容' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^knowledge-nav-生成内容-\d{8}-\d{4}\.json$/);
+    await expect(page.getByText(/已下载 knowledge-nav-生成内容-/)).toBeVisible();
+    // 回执里要说清楚内容构成（节点正文 / 缓存条数）
+    await expect(page.getByText(/个节点正文 · \d+ 条缓存/)).toBeVisible();
+  });
+
+  test('清空工作副本需两次确认', async ({ page }) => {
+    await page.goto('/settings');
+    await page.getByRole('button', { name: '清空工作副本' }).click();
+    await expect(page.getByRole('dialog', { name: '清空确认' })).toBeVisible();
+    await expect(page.getByText('清空工作副本？')).toBeVisible();
+    await page.getByRole('button', { name: '取消' }).click();
+    await expect(page.getByRole('dialog', { name: '清空确认' })).toBeHidden();
+  });
+});
+
+
+test.describe('正文标记导航（H8 / H10）', () => {
+  test('H8：内联术语 → 简介弹窗不压栈（URL 不变），「详细」才压栈进 /term（H9）', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+    await expect(page.getByText('继续探索')).toBeVisible();
+    const nodeUrl = page.url();
+
+    await page.locator('main').getByRole('button', { name: /相关术语：算法/ }).click();
+    const popover = page.getByRole('dialog', { name: '术语简介：算法' });
+    await expect(popover).toBeVisible();
+    // m08325：小字说明已全部删除（用户要求），弹窗存在即证明未压栈
+    await expect(popover.getByText(/简介弹窗不压栈|H8\/H9/)).toHaveCount(0);
+    await expect(page).toHaveURL(nodeUrl); // H8：弹窗不压栈、URL 不变
+
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
+    await expect(page).toHaveURL(nodeUrl);
+
+    await page.locator('main').getByRole('button', { name: /相关术语：算法/ }).click();
+    await popover.getByRole('button', { name: '详细' }).click();
+    await expect(page).toHaveURL(/\/term\//); // H9：详细页压栈
+    await expect(page.locator('main h1').first()).toContainText('算法');
+  });
+
+  test('H9+：术语里再进一个术语，回退按钮显示「返回上一个术语」并回到上一个术语（m04513）', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await page.locator('main').getByRole('button', { name: /相关术语：算法/ }).click();
+    await page.getByRole('dialog', { name: '术语简介：算法' }).getByRole('button', { name: '详细' }).click();
+    await expect(page).toHaveURL(/\/term\//);
+    await expect(page.locator('main h1').first()).toContainText('算法');
+    // 第一站（从节点进来）：按钮仍是「回退到来源」
+    await expect(page.getByRole('button', { name: '回退到来源' })).toBeVisible();
+
+    // 术语页右栏「正文里的相关术语」→ 再进一个术语
+    const relatedChips = page.locator('aside button').filter({ hasNotText: '作为关键词下钻' });
+    test.skip((await relatedChips.count()) === 0, 'mock 正文没有标记其它术语');
+    const nextTerm = (await relatedChips.first().innerText()).trim();
+    await relatedChips.first().click();
+    await expect(page.locator('main h1').first()).toContainText(nextTerm);
+    // 第二站：按钮改成「返回上一个术语：<上一站>」，并且真的能回到上一个术语
+    await expect(page.getByRole('button', { name: '返回上一个术语：算法' })).toBeVisible();
+    await page.getByRole('button', { name: '返回上一个术语：算法' }).click();
+    await expect(page.locator('main h1').first()).toContainText('算法');
+    await expect(page).toHaveURL(/\/term\//);
+  });
+
+  test('H10：内联关键词 → 新建/复用节点并压栈下钻，回退回原节点', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+    await expect(page.getByText('继续探索')).toBeVisible();
+
+    await page.locator('main').getByRole('button', { name: '数据库', exact: true }).click();
+    await expect(page).toHaveURL(/\/node\//);
+    await expect(page.locator('main h1').first()).toContainText('数据库');
+    await expect(page.getByRole('button', { name: '回退' })).toBeVisible();
+    await page.getByRole('button', { name: '回退' }).click();
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+  });
+});
+
+test.describe('知识树手动合并（§6.6）', () => {
+  test('合并模式：先点重复节点再点目标 → 确认 → 节点数减少、边/证据重映射', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.getByText('继续探索')).toBeVisible();
+
+    const candidates = page.locator('aside button').filter({ has: page.locator('span.h-6') });
+    const childLabel = (await page.locator('aside .truncate.text-sm.font-medium').first().innerText()).trim();
+    await candidates.first().click();
+    await expect(page.locator('main h1').first()).toContainText(childLabel);
+
+    await page.getByRole('link', { name: '知识树' }).click();
+    await expect(page).toHaveURL(/\/tree$/);
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    // 只数「概念节点」：术语节点也会挂在树里（m04634），合并时可能跟着正文一起消失
+    const conceptNodes = page.locator('.react-flow__node [data-tier]');
+    const before = await conceptNodes.count();
+    expect(before).toBeGreaterThanOrEqual(2);
+
+    const flowNode = (label: string) => page.locator('.react-flow__node').filter({ has: page.getByText(label, { exact: true }) });
+    await page.getByRole('button', { name: '合并重复节点' }).click();
+    await expect(page.getByText('合并模式：')).toBeVisible();
+    await flowNode(childLabel).first().click();
+    await flowNode('计算机').first().click();
+    await expect(page.getByRole('dialog', { name: '合并节点确认' })).toBeVisible();
+    await page.getByRole('button', { name: '确认合并' }).click();
+    await expect(page.getByText(/已把「/)).toBeVisible();
+    await expect(conceptNodes).toHaveCount(before - 1);
+  });
+});
+
+test.describe('测量体验（m01747 / m01751）', () => {
+  test('不会记欠缺证据、跳过不记分', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '不会', exact: true }).click();
+    await expect(page.getByText('标记不会').first()).toBeVisible();
+    await expect(page.getByText('已答').first()).toContainText('1');
+    await page.getByRole('button', { name: '下一题' }).click();
+    await page.getByRole('button', { name: '跳过', exact: true }).click();
+    await expect(page.getByText('已答').first()).toContainText('1');
+  });
+
+  test('中途离开再回来：续测保留已答进度', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.locator('main div.grid button').first().click();
+    await expect(page.getByText('已答').first()).toContainText('1');
+    await page.getByRole('link', { name: '知识树' }).click();
+    await expect(page).toHaveURL(/\/tree$/);
+    await page.waitForTimeout(400); // 等 write-through 的 IDB 事务提交，再整页跳
+    await page.goto('/quiz?direction=' + encodeURIComponent('计算机') + '&entry=direct');
+    await expect(page.getByText('继续上次测量').first()).toBeVisible();
+    // 续测状态从本机工作副本恢复：给恢复 + 重渲染一点时间（整页跳转后是异步 hydrate）
+    await expect
+      .poll(async () => (await page.getByText('已答').first().innerText()).replace(/\s+/g, ' '), { timeout: 10000 })
+      .toContain('已答 1');
+  });
+
+  test('报告含错点分析与知识画像，欠缺概念在学习页挂标识', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    // 作答顺序保持「先两题选项、最后一题『不会』」——这个顺序决定 mock 的难度轨迹，
+    // 先点『不会』会让引擎在第 2 题就触发停止、报告不足 3 题（2026-12-08 实测）。
+    // 每一步都等状态（选项可点 / 反馈出现）再动作，避免撞渲染空档。
+    const next = page.getByRole('button', { name: '下一题' });
+    const view = page.getByRole('button', { name: '查看边界报告' });
+    const finish = page.getByRole('button', { name: '结束并看报告' });
+    const firstOption = page.locator('main div.grid button').first();
+    const dontKnow = page.getByRole('button', { name: '不会', exact: true });
+    const feedbackPoll = async (): Promise<void> => {
+      await expect
+        .poll(async () => (await next.count()) + (await view.count()) + (await finish.count()), { timeout: 10000 })
+        .toBeGreaterThan(0);
+    };
+    for (let step = 0; step < 2; step += 1) {
+      if ((await view.count()) > 0) break;
+      await expect.poll(async () => (await firstOption.count()) > 0 && (await firstOption.isEnabled()), { timeout: 15000 }).toBe(true);
+      await firstOption.click();
+      await feedbackPoll();
+      if (await view.count()) break;
+      if (await next.count()) await next.first().click();
+    }
+    if ((await view.count()) === 0 && (await finish.count()) === 0) {
+      await expect.poll(async () => (await dontKnow.count()) > 0 && (await dontKnow.isEnabled()), { timeout: 15000 }).toBe(true);
+      await dontKnow.click();
+      await feedbackPoll();
+    }
+    if (await view.count()) await view.first().click();
+    else await finish.first().click();
+    await expect(page.getByRole('heading', { name: '认知边界报告' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '错点分析' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '知识画像' })).toBeVisible();
+    await page.getByRole('button', { name: '进入', exact: true }).first().click();
+    await expect(page.getByText(/自测错点/).first()).toBeVisible();
+  });
+});
+
+test.describe('成本与错题本（m01858）', () => {
+  test('token 消耗跨刷新保留，不随网页刷新清零', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.locator('main div.grid button').first().click();
+    const parse = (text: string | null): number => {
+      const raw = (text ?? '').replace(/[^0-9.]/g, '');
+      const value = Number(raw);
+      if (!Number.isFinite(value)) return 0;
+      return (text ?? '').includes('K') ? Math.round(value * 1000) : Math.round(value);
+    };
+    const before = parse(await page.locator('header').getByText(/tokens/).textContent());
+    expect(before).toBeGreaterThan(0);
+    // 等 write-through 真落进 IndexedDB 再刷新（固定 400ms 在负载高时会假失败，m06717）
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(async () => {
+            const request = indexedDB.open('knowledge-nav');
+            const db = (await new Promise((resolve, reject) => {
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
+            })) as IDBDatabase;
+            const store = db.transaction('quizSessions', 'readonly').objectStore('quizSessions');
+            const sessions = (await new Promise((resolve) => {
+              const q = store.getAll();
+              q.onsuccess = () => resolve(q.result);
+            })) as { items?: { result?: unknown }[]; runtime?: unknown }[];
+            db.close();
+            // 除「已答条目」外还要等续测快照 runtime 落盘：只等 items 时刷新可能拿不到续测状态，
+            // 页面会另起一个 0 题会话（m06717 遗留偶发，2026-12-09 复现）。
+            return Math.max(
+              0,
+              ...sessions
+                .filter((s) => s.runtime !== undefined)
+                .map((s) => (s.items ?? []).filter((i) => i.result !== undefined).length),
+            );
+          }),
+        { timeout: 5000 },
+      )
+      .toBeGreaterThan(0);
+    await page.reload();
+    await expect(page.getByText('已答').first()).toContainText('1');
+    const after = parse(await page.locator('header').getByText(/tokens/).textContent());
+    // 刷新后累计值不清零；续测可能再发一次 T3，所以只要求不倒退
+    expect(after).toBeGreaterThanOrEqual(before);
+  });
+
+  test('错题本：出过的题存本机，可免费重练', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '不会', exact: true }).click();
+    await page.goto('/mistakes');
+    await expect(page.getByRole('heading', { name: '错题本' })).toBeVisible();
+    await expect(page.getByText('错题 1').first()).toBeVisible();
+    const card = page.locator('main .kn-stagger > div').first();
+    await card.locator('div.grid button').first().click();
+    await expect(card.getByText(/重练答对|重练仍错/)).toBeVisible();
+    await expect(card.getByText('解析').first()).toBeVisible();
+  });
+});
+
+test.describe('可点性（m01966）', () => {
+  test('顶栏徽章都可点：等级弹进度卡、金币进设置、模型徽章进设置', async ({ page }) => {
+    await page.goto('/entry');
+    await page.getByRole('button', { name: /Lv\.\d/ }).click();
+    const dialog = page.getByRole('dialog', { name: '学者等级进度' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(/已点亮 \d+ 个概念/)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /去知识树/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    await page.locator('header').getByRole('link', { name: /token 消耗/ }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await page.goto('/entry');
+    await page.locator('header').getByRole('link', { name: /mock 模式|真模型/ }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+  });
+});
+
+test.describe('正文列表排版（m02376 错位回归）', () => {
+  test('列表项开头加粗标签保持单行，不被压成 1 字宽竖排', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page).toHaveURL(/\/node\//);
+    // mock T6 正文里有「- **定义与边界**：…」这种加粗标签行（真实模型最常见写法）
+    const strong = page.locator('article .kn-li strong').first();
+    await expect(strong).toBeVisible();
+    const labels = await page.locator('article .kn-li strong').evaluateAll((els) =>
+      els.map((el) => {
+        const rect = el.getBoundingClientRect();
+        return { text: (el.textContent ?? '').trim(), width: Math.round(rect.width), height: Math.round(rect.height) };
+      }),
+    );
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      // 竖排时高度会到 40+、宽度只剩 1 个字（约 15px）；单行时高度 ≈ 行高 28
+      expect(label.height, label.text + ' 被压成竖排').toBeLessThan(36);
+      expect(label.width, label.text + ' 宽度过窄').toBeGreaterThan(30);
+    }
+    // 列表标记（圆点/编号）与正文之间的分隔仍在：每个 li 的第一个子元素都是流容器
+    const allWrapped = await page.locator('article .kn-li').evaluateAll((els) =>
+      els.every((el) => el.firstElementChild?.tagName === 'DIV'),
+    );
+    expect(allWrapped).toBe(true);
+  });
+});
+
+test.describe('学科分图与重叠（m04332）', () => {
+  /** 直接往 IndexedDB 写两门学科 + 三个跨学科重叠知识点（不走 UI，省掉两遍测量）。 */
+  async function seedSubjects(page: Page): Promise<void> {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const mk = (id: string, label: string, kind: string, granularity: number, parentIds: string[]) => ({
+        id, canonicalKey: label, label, aliases: [], kind, granularity, parentIds, provenance: prov,
+      });
+      const rows = [
+        mk('s-cs', '计算机', 'direction', 0, []),
+        mk('s-ml', '机器学习', 'keyword', 1, ['s-cs']),
+        mk('s-dl', '深度学习', 'keyword', 2, ['s-ml']),
+        mk('s-transformer', 'Transformer', 'keyword', 3, ['s-dl']),
+        mk('s-math', '数学', 'direction', 0, []),
+        mk('s-linear', '线性代数', 'keyword', 2, ['s-math', 's-ml']),
+        mk('s-calc', '微积分', 'keyword', 2, ['s-math']),
+        mk('s-optimize', '最优化', 'keyword', 2, ['s-math', 's-dl']),
+      ];
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('nodes', 'readwrite');
+        for (const row of rows) tx.objectStore('nodes').put(row);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+  }
+
+  test('两门学科分开成图，重叠知识点在两个视图里都能看到并互相提示', async ({ page }) => {
+    await seedSubjects(page);
+    await page.goto('/tree');
+    const subjects = page.getByRole('group', { name: '按学科分图' });
+    await expect(subjects).toBeVisible();
+    await expect(subjects.getByRole('button', { name: /^计算机/ })).toBeVisible();
+    await expect(subjects.getByRole('button', { name: /^数学/ })).toBeVisible();
+
+    // 全部学科：重叠点挂「跨学科」，两棵学科树同时在
+    await expect(page.locator('.react-flow__node', { hasText: '线性代数' })).toContainText('跨学科');
+    await expect(page.locator('.react-flow__node', { hasText: 'Transformer' })).toBeVisible();
+
+    // 只选数学：计算机独有的节点消失，重叠点改成「也属计算机」
+    await subjects.getByRole('button', { name: /^数学/ }).click();
+    await expect(page.locator('.react-flow__node', { hasText: '线性代数' })).toContainText('也属计算机');
+    await expect(page.locator('.react-flow__node', { hasText: 'Transformer' })).toHaveCount(0);
+
+    // 打开重叠知识点：内容页也告诉用户它和另一门学科重叠
+    await page.locator('.react-flow__node', { hasText: '线性代数' }).click();
+    await expect(page).toHaveURL(/\/node\//);
+    await expect(page.getByText('学科 计算机 · 数学')).toBeVisible();
+    await expect(page.getByText('跨学科重叠')).toBeVisible();
+  });
+});
+
+test.describe('术语库：术语从知识树移出、按学科归类（m05020）', () => {
+  test('知识树缩小时藏标签；术语不再进树，改到 /terms 按学科分组，点开进术语页', async ({ page }) => {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const cs = {
+        id: 'seed-cs',
+        canonicalKey: '计算机',
+        label: '计算机',
+        aliases: [],
+        kind: 'direction',
+        granularity: 0,
+        parentIds: [],
+        provenance: prov,
+      };
+      const ai = {
+        id: 'seed-ai',
+        canonicalKey: '人工智能',
+        label: '人工智能',
+        aliases: [],
+        kind: 'keyword',
+        granularity: 1,
+        parentIds: ['seed-cs'],
+        provenance: prov,
+      };
+      const rl = {
+        id: 'seed-rl',
+        canonicalKey: '强化学习',
+        label: '强化学习',
+        aliases: [],
+        kind: 'keyword',
+        granularity: 2,
+        parentIds: ['seed-ai', 'seed-cs'],
+        provenance: prov,
+        content: {
+          markdown: '**关键机制**：[[term:mdp|马尔可夫决策过程]] 用状态、动作与奖励描述问题。',
+          sources: [],
+          confidence: 'medium',
+          cachedAt: Date.now(),
+          example: { kind: 'case', title: '下棋时的取舍', body: '每一步都在状态里选动作，赢了就是奖励。', v: 2 },
+        },
+      };
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('nodes', 'readwrite');
+        tx.objectStore('nodes').put(cs);
+        tx.objectStore('nodes').put(ai);
+        tx.objectStore('nodes').put(rl);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+
+    // 知识树：术语不再出现在树里；缩小时标签隐藏（data-labels 开关）
+    await page.goto('/tree');
+    await expect(page.locator('.react-flow__node', { hasText: '强化学习' })).toBeVisible();
+    await expect(page.locator('.react-flow__node [data-term="true"]')).toHaveCount(0);
+
+    // 关系线：默认只画主干；悬停某点才展开它的交叉引用（m05256「线又乱又连不对」）
+    await expect.poll(async () => await page.locator('.kn-edge-parent').count(), { timeout: 15000 }).toBeGreaterThan(0);
+    await expect(page.locator('.kn-edge-related')).toHaveCount(0);
+    const rlNode = page.locator('.react-flow__node', { hasText: '强化学习' }).first();
+    // 悬停判定要抗「取景动画还没走完」：入页后 60ms/420ms 两次 setCenter 会把节点从鼠标下移走，
+    // 那一刻 hover 被 onNodeMouseLeave 清掉、related 边一直是 0（整套 e2e 里偶发失败过）。
+    // 所以 poll 里每次都重新 hover 一次，取景稳定后自然能读到 1 条 related 边。
+    await expect.poll(async () => {
+      await rlNode.hover();
+      return await page.locator('.kn-edge-related').count();
+    }, { timeout: 10000 }).toBe(1);
+    await page.mouse.move(5, 5);
+    await expect.poll(async () => await page.locator('.kn-edge-related').count(), { timeout: 5000 }).toBe(0);
+
+    // 主干线的两端必须落在圆点中心（m05589 用户「线还是歪的，没有连到对的位置上」）：
+    // 量每条 parent 边的起点/终点到最近圆点的屏幕距离，误差应在一两个像素内。
+    const edgeGap = await page.evaluate(() => {
+      const dots = Array.from(document.querySelectorAll('.react-flow__node [data-dot]')).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      });
+      if (dots.length === 0) return 999;
+      let worst = 0;
+      const paths = Array.from(document.querySelectorAll<SVGPathElement>('.react-flow__edge.kn-edge-parent path.react-flow__edge-path'));
+      for (const path of paths) {
+        const matrix = path.getScreenCTM();
+        if (matrix === null) continue;
+        const length = path.getTotalLength();
+        for (const at of [0.5, length - 0.5]) {
+          const point = path.getPointAtLength(at);
+          const screen = new DOMPoint(point.x, point.y, 0, 1).matrixTransform(matrix);
+          const nearest = Math.min(...dots.map((dot) => Math.hypot(dot.x - screen.x, dot.y - screen.y)));
+          worst = Math.max(worst, nearest);
+        }
+      }
+      return worst;
+    });
+    expect(edgeGap).toBeLessThan(3);
+
+    // 标签不再垫不透明底衬（m05970 用户：「这个线怎么是断的，背景问题吧」→ 改成文字光晕）：
+    // 底衬原来用 flex-1 拉满整个节点盒，而幽灵点/概念盒比文字宽一截，
+    // 线从文字右侧的空白处被这块色块切掉，看上去就是断线；色块还盖住了画布点阵。
+    // 现在标签盒必须只包住文字（不能比文字宽出 14px 以上），否则又会切出空白把线截断。
+    const labelSlack = await page.evaluate(() => {
+      const labels = Array.from(document.querySelectorAll<HTMLElement>('.kn-tree-label'));
+      let worst = 0;
+      for (const label of labels) {
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const textWidth = range.getBoundingClientRect().width;
+        if (textWidth === 0) continue;
+        worst = Math.max(worst, label.getBoundingClientRect().width - textWidth);
+      }
+      return worst;
+    });
+    expect(labelSlack).toBeLessThan(14);
+
+    const canvas = page.locator('.kn-tree-canvas');
+    await expect(canvas).toHaveAttribute('data-labels', 'on');
+    const box = await canvas.boundingBox();
+    if (box !== null) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, 1200);
+      await page.mouse.wheel(0, 1200);
+    }
+    await expect.poll(async () => await canvas.getAttribute('data-labels'), { timeout: 5000 }).toBe('off');
+    // 鼠标还停在画布中心时可能正好悬停在某个节点上，hover 会把它的名字/刻度恢复成 1——
+    // 先移出画布（触发 onNodeMouseLeave 清掉 hoverId），再断言「全都藏起来了」。
+    await page.mouse.move(5, 5);
+
+    // 难度刻度跟名字一起按缩放隐藏（m06609 用户：「这个难度也应该…跟节点一样的缩小时忽略，
+    // 放大之后跟节点名称一样一块显示」）。延伸点曾用 Tailwind opacity-70 弱化，utilities 层
+    // 晚于 components 层，0.7 盖掉了隐藏规则的 opacity: 0 → 缩小时名字没了、刻度还亮着。
+    const meterOpacity = async () =>
+      page.evaluate(() =>
+        Array.from(document.querySelectorAll<HTMLElement>('.kn-tree-canvas .kn-tree-diff')).map((el) =>
+          Number(getComputedStyle(el).opacity),
+        ),
+      );
+    // poll 里每轮都把鼠标再移出一次：树在负载高时会晚一拍重渲染，:hover 恢复可能在下一次 mousemove 前残留
+    await expect
+      .poll(
+        async () => {
+          await page.mouse.move(5, 5);
+          return (await meterOpacity()).every((value) => value === 0);
+        },
+        { timeout: 10000 },
+      )
+      .toBe(true);
+    await expect
+      .poll(
+        async () => {
+          await page.mouse.move(5, 5);
+          return page.evaluate(() =>
+            Array.from(document.querySelectorAll<HTMLElement>('.kn-tree-canvas .kn-tree-label')).every(
+              (el) => Number(getComputedStyle(el).opacity) === 0,
+            ),
+          );
+        },
+        { timeout: 10000 },
+      )
+      .toBe(true);
+
+    // 放大回标签阈值以上：刻度跟名字一块回来
+    if (box !== null) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, -1200);
+      await page.mouse.wheel(0, -1200);
+    }
+    await expect.poll(async () => await canvas.getAttribute('data-labels'), { timeout: 5000 }).toBe('on');
+    await expect
+      .poll(async () => (await meterOpacity()).every((value) => value > 0), { timeout: 5000 })
+      .toBe(true);
+
+    // 导航里有「术语库」，打开后按学科分组
+    await page.getByRole('link', { name: '术语库' }).click();
+    await expect(page).toHaveURL(/\/terms$/);
+    await expect(page.getByRole('heading', { name: '术语库' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '计算机' })).toBeVisible();
+    const termButton = page.getByRole('button', { name: /马尔可夫决策过程/ });
+    await expect(termButton).toBeVisible();
+
+    // 点术语 → 术语详细页（H9 压栈），回退回到术语库
+    await termButton.click();
+    await expect(page).toHaveURL(/\/term\//);
+    await expect(page.locator('main h1').first()).toContainText('马尔可夫决策过程');
+  });
+});
+
+test.describe('自动术语：没打标记的专业词也能点开解释（m04749）', () => {
+  test('正文里的「马尔可夫决策过程（MDP）」会变成可点的术语，点开有简介', async ({ page }) => {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const row = {
+        id: 'auto-term-node',
+        canonicalKey: '强化学习',
+        label: '强化学习',
+        aliases: [],
+        kind: 'keyword',
+        granularity: 2,
+        parentIds: [],
+        provenance: prov,
+        content: {
+          markdown:
+            '**关键机制**：核心框架是马尔可夫决策过程（MDP）——状态、动作与奖励。\n\n## 例子\n\n模型自己又写了一段例子：下棋时每一步都在状态里选动作。\n\n- 另一个缩写 LLM 也值得点开看看。',
+          sources: [],
+          confidence: 'medium',
+          cachedAt: Date.now(),
+          // 现行 T6 契约要求每个知识点带例子（m07570）；缺了会被当作过期内容重生成
+          example: { kind: 'case', title: '下棋时的取舍', body: '每一步都在状态里选动作，赢了就是奖励。', v: 2 },
+        },
+      };
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('nodes', 'readwrite');
+        tx.objectStore('nodes').put(row);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+
+    await page.goto('/node/auto-term-node');
+    // 正文里的「## 例子」整节被切掉，页面上只保留独立的结构化例子卡（2026-12-09 用户反馈「例子重合」）
+    await expect(page.locator('main').getByRole('heading', { name: '例子' })).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('模型自己又写了一段例子');
+    await expect(page.locator('[data-example]')).toHaveCount(1);
+
+    const autoTerm = page.locator('main').getByRole('button', { name: '马尔可夫决策过程' });
+    await expect(autoTerm).toBeVisible();
+    await autoTerm.click();
+    await expect(page.getByRole('dialog', { name: '术语简介：马尔可夫决策过程' })).toBeVisible();
+    // 点完不压栈：URL 仍是节点页（H8）
+    await expect(page).toHaveURL(/\/node\/auto-term-node/);
+  });
+});
+
+test.describe('难度：知识树按难易排序 + 学习时标注（m06170）', () => {
+  test('节点上有难度刻度；切「由易到难」按难度分带；节点页/术语库显示难度', async ({ page }) => {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const base = { aliases: [], provenance: prov };
+      const nodes = [
+        { ...base, id: 'diff-cs', canonicalKey: '计算机', label: '计算机', kind: 'direction', granularity: 0, parentIds: [] },
+        { ...base, id: 'diff-ai', canonicalKey: '人工智能', label: '人工智能', kind: 'keyword', granularity: 1, parentIds: ['diff-cs'], difficulty: 2 },
+        {
+          ...base, id: 'diff-rl', canonicalKey: '强化学习', label: '强化学习', kind: 'keyword', granularity: 2, parentIds: ['diff-ai'], difficulty: 4,
+          content: {
+            markdown: '**关键机制**：[[term:mdp|马尔可夫决策过程]] 用状态、动作与奖励描述问题。',
+            sources: [], confidence: 'medium', cachedAt: Date.now(),
+            example: { kind: 'case', title: '下棋时的取舍', body: '每一步都在状态里选动作，赢了就是奖励。', v: 2 },
+          },
+        },
+        { ...base, id: 'diff-attn', canonicalKey: '注意力机制', label: '注意力机制', kind: 'keyword', granularity: 2, parentIds: ['diff-ai'], difficulty: 5 },
+      ];
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('nodes', 'readwrite');
+        for (const node of nodes) tx.objectStore('nodes').put(node);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+
+    await page.goto('/tree');
+    const conceptNodes = page.locator('.react-flow__node').filter({ has: page.locator('[data-tier]') });
+    await expect.poll(async () => await conceptNodes.count(), { timeout: 15000 }).toBe(4);
+
+    // 每个概念节点都挂难度刻度，且 1–5 的取值合法（模型给的 + 按层级估算混用）
+    const levels = await conceptNodes.evaluateAll((els) =>
+      els.map((el) => Number(el.querySelector('[data-difficulty]')?.getAttribute('data-difficulty') ?? 0)),
+    );
+    expect(levels.every((level) => level >= 1 && level <= 5)).toBe(true);
+    expect(new Set(levels)).toEqual(new Set([1, 2, 4, 5]));
+    // 根「计算机」没有模型难度 → 按层级估算为 1（界面用 tooltip 说明「估算」）
+    const rootMeter = page.locator('.react-flow__node', { hasText: '计算机' }).locator('[data-difficulty]').first();
+    await expect(rootMeter).toHaveAttribute('data-difficulty', '1');
+
+    // 图例里能查到 5 级难度的读法
+    await expect(page.getByRole('group', { name: '难度说明' })).toBeVisible();
+
+    // 切「由易到难」：按难度分 5 条横带，上一带的每个点都在下一带上方
+    await page.getByRole('button', { name: '由易到难' }).click();
+    await expect.poll(async () => await page.locator('.react-flow__node').filter({ has: page.locator('[data-tier]') }).count(), { timeout: 15000 }).toBe(4);
+    const bands = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll('.react-flow__node [data-tier]'));
+      return rows.map((el) => {
+        const host = el.closest('.react-flow__node') ?? el;
+        const rect = host.getBoundingClientRect();
+        const level = Number((el as HTMLElement).getAttribute('data-difficulty') ?? el.querySelector('[data-difficulty]')?.getAttribute('data-difficulty') ?? 0);
+        return { level, top: rect.top };
+      });
+    });
+    const byLevel = new Map<number, number[]>();
+    for (const row of bands) {
+      const list = byLevel.get(row.level) ?? [];
+      list.push(row.top);
+      byLevel.set(row.level, list);
+    }
+    const orderedLevels = [...byLevel.keys()].sort((a, b) => a - b);
+    for (let i = 1; i < orderedLevels.length; i += 1) {
+      const upper = Math.max(...byLevel.get(orderedLevels[i - 1]!)!);
+      const lower = Math.min(...byLevel.get(orderedLevels[i]!)!);
+      expect(upper).toBeLessThan(lower);
+    }
+
+    // 学习过程中标注：节点页标题旁有「难度 深入 4/5」
+    await page.goto('/node/diff-rl');
+    const nodeArticle = page.locator('article');
+    await expect(nodeArticle.getByRole('img', { name: /难度 深入（4\/5）/ }).first()).toBeVisible({ timeout: 15000 });
+
+    // 术语也带难度（术语难度 = 提到它的知识点里最难的一个）
+    await page.goto('/terms');
+    await expect(page.locator('[data-difficulty]').first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('[data-difficulty="4"]').first()).toBeVisible();
+  });
+
+  test('延伸出去、还没点开的点也带难度刻度（m06477）', async ({ page }) => {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const base = { aliases: [], provenance: prov };
+      const nodes = [
+        { ...base, id: 'pend-cs', canonicalKey: '计算机', label: '计算机', kind: 'direction', granularity: 0, parentIds: [] },
+      ];
+      const batches = [
+        {
+          id: 'pend-batch',
+          parentNodeId: 'pend-cs',
+          refreshIndex: 0,
+          generatedAt: Date.now(),
+          items: [
+            // 模型给了难度 → 刻度照用，来源 model
+            { label: '操作系统', canonicalKey: '操作系统', direction: 'vertical', relation: 'subtopic', reason: '更细一级的分支', difficulty: 3 },
+            // 老批次没有难度 → 按「它会落在的层级」估算（root 深度 0 → 落在第 1 层 = 基础 2），来源 structure
+            { label: '计算机网络', canonicalKey: '计算机网络', direction: 'vertical', relation: 'subtopic', reason: '更细一级的分支' },
+          ],
+        },
+      ];
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['nodes', 'batches'], 'readwrite');
+        for (const node of nodes) tx.objectStore('nodes').put(node);
+        for (const batch of batches) tx.objectStore('batches').put(batch);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+
+    await page.goto('/tree');
+    const pendingNodes = page.locator('.react-flow__node').filter({ has: page.locator('[data-pending="true"]') });
+    await expect.poll(async () => await pendingNodes.count(), { timeout: 15000 }).toBe(2);
+
+    // 每个幽灵点都有难度刻度（修前老批次没有 difficulty，一个刻度都不画）
+    const meters = await pendingNodes.evaluateAll((els) =>
+      els.map((el) => {
+        const meter = el.querySelector('[data-difficulty]');
+        return {
+          level: meter === null ? null : Number(meter.getAttribute('data-difficulty')),
+          source: meter === null ? null : meter.getAttribute('data-difficulty-source'),
+        };
+      }),
+    );
+    expect(meters.every((item) => item.level !== null && item.level >= 1 && item.level <= 5)).toBe(true);
+    expect(meters.map((item) => item.source).sort()).toEqual(['model', 'structure']);
+    expect(meters.map((item) => item.level).sort()).toEqual([2, 3]);
+  });
+});
+
+test.describe('回到上次学习点（m07036）', () => {
+  /** 播种：一棵小树 +（可选）两条访问记录，最近一条是「深度学习」。 */
+  async function seedLastPoint(page: Page, withStates: boolean): Promise<void> {
+    await page.goto('/entry');
+    await page.evaluate(async ({ withStates }) => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const base = { aliases: [], provenance: prov };
+      const nodes = [
+        { ...base, id: 'lp-cs', canonicalKey: '计算机', label: '计算机', kind: 'direction', granularity: 0, parentIds: [] },
+        { ...base, id: 'lp-ml', canonicalKey: '机器学习', label: '机器学习', kind: 'keyword', granularity: 1, parentIds: ['lp-cs'] },
+        { ...base, id: 'lp-dl', canonicalKey: '深度学习', label: '深度学习', kind: 'keyword', granularity: 2, parentIds: ['lp-ml'] },
+        { ...base, id: 'lp-tf', canonicalKey: 'Transformer', label: 'Transformer', kind: 'keyword', granularity: 3, parentIds: ['lp-dl'] },
+      ];
+      const states = withStates
+        ? [
+            { nodeId: 'lp-ml', exposure: 'seen', mastery: 'understood', confidence: 0.5, evidence: [], visitCount: 1, lastVisitedAt: 1000, termOpenedKeys: [] },
+            { nodeId: 'lp-dl', exposure: 'seen', mastery: 'unknown', confidence: 0, evidence: [], visitCount: 2, lastVisitedAt: 2000, termOpenedKeys: [] },
+          ]
+        : [];
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['nodes', 'states'], 'readwrite');
+        for (const node of nodes) tx.objectStore('nodes').put(node);
+        for (const state of states) tx.objectStore('states').put(state);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }, { withStates });
+  }
+
+  test('按钮定位到最近打开过的节点，并清掉会把它藏起来的筛选', async ({ page }) => {
+    await seedLastPoint(page, true);
+    await page.goto('/tree');
+    const locate = page.locator('[data-last-point]');
+    await expect(locate).toBeVisible();
+    await expect(locate).toContainText('深度学习');
+    await expect(locate).not.toContainText('机器学习');
+
+    // 先把「大方向」这一层关掉——深度学习被藏起来；按钮不受过滤影响，点它应当自动清掉层级筛选
+    await page.getByRole('group', { name: '按层级过滤' }).getByRole('button', { name: /^只看大方向/ }).click();
+    await expect(page.locator('.react-flow__node', { hasText: '深度学习' })).toBeHidden();
+    await locate.click();
+
+    // 筛选被清掉、节点回来了，并带一过性高亮
+    await expect(page.locator('.react-flow__node', { hasText: '深度学习' })).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('[data-flash="true"]')).toBeVisible();
+
+    // 画面移到它身上：节点中心与画布中心足够近（整图适配时它在偏上位置）
+    await expect.poll(async () => {
+      const node = await page.locator('.react-flow__node', { hasText: '深度学习' }).boundingBox();
+      const canvas = await page.locator('.kn-tree-canvas').boundingBox();
+      if (node === null || canvas === null) return 9999;
+      return Math.round(Math.hypot(node.x + node.width / 2 - (canvas.x + canvas.width / 2), node.y + node.height / 2 - (canvas.y + canvas.height / 2)));
+    }, { timeout: 10000 }).toBeLessThan(80);
+
+    // 高亮是一过性的（2.6s 后清掉），不残留成永久选中态
+    await expect(page.locator('[data-flash="true"]')).toHaveCount(0, { timeout: 8000 });
+  });
+
+  test('没有学习记录时不显示这个按钮', async ({ page }) => {
+    await seedLastPoint(page, false);
+    await page.goto('/tree');
+    await expect(page.locator('.react-flow__node', { hasText: '深度学习' })).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('[data-last-point]')).toHaveCount(0);
+  });
+});
+
+test.describe('回退跳过知识树、回到所属知识点（m07198）', () => {
+  /** 播种：计算机 → 机器学习 → 深度学习 三层知识点（无访问记录）。 */
+  async function seedChain(page: Page): Promise<void> {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const base = { aliases: [], provenance: prov };
+      const nodes = [
+        { ...base, id: 'bt-cs', canonicalKey: '计算机', label: '计算机', kind: 'direction', granularity: 0, parentIds: [] },
+        { ...base, id: 'bt-ml', canonicalKey: '机器学习', label: '机器学习', kind: 'keyword', granularity: 1, parentIds: ['bt-cs'] },
+        { ...base, id: 'bt-dl', canonicalKey: '深度学习', label: '深度学习', kind: 'keyword', granularity: 2, parentIds: ['bt-ml'] },
+      ];
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['nodes'], 'readwrite');
+        for (const node of nodes) tx.objectStore('nodes').put(node);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+  }
+
+  test('从树绕一圈再进节点：面包屑和回退都跳过知识树，直接回上一个知识点', async ({ page }) => {
+    await seedChain(page);
+    await page.goto('/tree');
+    const treeNode = (label: string) => page.locator('.react-flow__node', { hasText: label }).first();
+    await expect(treeNode('机器学习')).toBeVisible({ timeout: 15000 });
+    await treeNode('机器学习').click();
+    await expect(page).toHaveURL(/\/node\/bt-ml$/);
+
+    // 从节点页走顶栏回知识树，再进另一个节点（正是用户 m07198 的操作路径）
+    await page.getByRole('link', { name: '知识树' }).click();
+    await expect(page).toHaveURL(/\/tree$/);
+    await expect(treeNode('深度学习')).toBeVisible({ timeout: 15000 });
+    await treeNode('深度学习').click();
+    await expect(page).toHaveURL(/\/node\/bt-dl$/);
+
+    const crumbs = page.getByRole('navigation', { name: '面包屑' });
+    await expect(crumbs).toContainText('机器学习');
+    await expect(crumbs).not.toContainText('知识树');
+
+    await page.getByRole('button', { name: '回退' }).click();
+    await expect(page).toHaveURL(/\/node\/bt-ml$/);
+  });
+
+  test('直接从知识树点进节点：回退回到它所属的父知识点，而不是知识树', async ({ page }) => {
+    await seedChain(page);
+    await page.goto('/tree');
+    const target = page.locator('.react-flow__node', { hasText: '深度学习' }).first();
+    await expect(target).toBeVisible({ timeout: 15000 });
+    await target.click();
+    await expect(page).toHaveURL(/\/node\/bt-dl$/);
+    await page.getByRole('button', { name: '回退' }).click();
+    await expect(page).toHaveURL(/\/node\/bt-ml$/);
+  });
+});
+
+test.describe('同一站不重复压栈（m08186）', () => {
+  /** 播种：计算机 → 机器学习 → 深度学习（无访问记录，树里可见）。 */
+  async function seedChainForDedupe(page: Page): Promise<void> {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const base = { aliases: [], provenance: prov };
+      const nodes = [
+        { ...base, id: 'bt-cs', canonicalKey: '计算机', label: '计算机', kind: 'direction', granularity: 0, parentIds: [] },
+        { ...base, id: 'bt-ml', canonicalKey: '机器学习', label: '机器学习', kind: 'keyword', granularity: 1, parentIds: ['bt-cs'] },
+        { ...base, id: 'bt-dl', canonicalKey: '深度学习', label: '深度学习', kind: 'keyword', granularity: 2, parentIds: ['bt-ml'] },
+      ];
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['nodes', 'viewStack', 'meta'], 'readwrite');
+        for (const node of nodes) tx.objectStore('nodes').put(node);
+        tx.objectStore('viewStack').clear();
+        tx.objectStore('meta').put({ key: 'lastSavedAt', value: Date.now() });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+  }
+
+  test('从知识树回到刚才那个节点：面包屑不出现相邻重复', async ({ page }) => {
+    await seedChainForDedupe(page);
+    const treeNode = (label: string) => page.locator('.react-flow__node', { hasText: label }).first();
+    const crumbs = page.getByRole('navigation', { name: '面包屑' });
+
+    // 树里点「机器学习」→ 节点页（栈：[机器学习]）
+    await page.goto('/tree');
+    await expect(treeNode('机器学习')).toBeVisible({ timeout: 15000 });
+    await treeNode('机器学习').click();
+    await expect(page).toHaveURL(/\/node\/bt-ml$/);
+    await expect(crumbs.getByRole('button')).toHaveCount(0);
+
+    // 顶栏回知识树，再点同一个「机器学习」——旧实现会再压一层，面包屑变成「机器学习 › 机器学习」
+    await page.getByRole('link', { name: '知识树' }).click();
+    await expect(page).toHaveURL(/\/tree$/);
+    await expect(treeNode('机器学习')).toBeVisible({ timeout: 15000 });
+    await treeNode('机器学习').click();
+    await expect(page).toHaveURL(/\/node\/bt-ml$/);
+    await expect(crumbs.getByRole('button')).toHaveCount(0);
+    // 面包屑整行只该有当前节点名，且不重复
+    const crumbText = (await crumbs.textContent()) ?? '';
+    expect(crumbText.split('机器学习').length - 1).toBe(1);
+  });
+});
+
+test.describe('面包屑跳转不被旧栈项类型打断（m07333）', () => {
+  /**
+   * 播种三层知识点 + 一条「type 不认识、nodeId 有效」的旧栈项（旧版本/手工导入的历史数据）。
+   * 症状：面包屑靠 nodeId 显示「机器学习」，但 routeForEntry 走 default 分支 → /entry。
+   */
+  async function seedLegacyStack(page: Page): Promise<void> {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const base = { aliases: [], provenance: prov };
+      const nodes = [
+        { ...base, id: 'bt-cs', canonicalKey: '计算机', label: '计算机', kind: 'direction', granularity: 0, parentIds: [] },
+        { ...base, id: 'bt-ml', canonicalKey: '机器学习', label: '机器学习', kind: 'keyword', granularity: 1, parentIds: ['bt-cs'] },
+        { ...base, id: 'bt-rl', canonicalKey: '强化学习', label: '强化学习', kind: 'keyword', granularity: 2, parentIds: ['bt-ml'] },
+      ];
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['nodes', 'viewStack', 'meta'], 'readwrite');
+        for (const node of nodes) tx.objectStore('nodes').put(node);
+        tx.objectStore('viewStack').clear();
+        // 旧版本写下的 type：本版本不认识，但 nodeId 依然有效
+        tx.objectStore('viewStack').put({ type: 'node', nodeId: 'bt-ml', viewId: 'view-legacy-ml', enteredAt: 1000 });
+        tx.objectStore('viewStack').put({ type: 'node-content', nodeId: 'bt-rl', viewId: 'view-rl', enteredAt: 2000 });
+        tx.objectStore('meta').put({ key: 'lastSavedAt', value: Date.now() });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+  }
+
+  test('旧栈项：点面包屑「机器学习」进节点页，不退回入口', async ({ page }) => {
+    await seedLegacyStack(page);
+    await page.goto('/node/bt-rl');
+    const crumbs = page.getByRole('navigation', { name: '面包屑' });
+    await expect(crumbs).toContainText('机器学习');
+    await crumbs.getByRole('button', { name: '机器学习' }).click();
+    await expect(page).toHaveURL(/\/node\/bt-ml$/);
+    expect(new URL(page.url()).pathname).not.toContain('/entry');
+    await expect(page.getByRole('heading', { level: 1, name: '机器学习' })).toBeVisible({ timeout: 15000 });
+    // 归一化后该站是普通知识点，不再是「再压一个同内容栈项」——面包屑上不该再出现可点的重复项
+    await expect(crumbs.getByRole('button')).toHaveCount(0);
+  });
+});

@@ -1,0 +1,28 @@
+node_modules/
+dist/
+dist-ssr/
+*.local
+.env
+.env.*
+!.env.example
+coverage/
+playwright-report/
+test-results/
+.npm-cache/
+*.tsbuildinfo
+.DS_Store
+.preview/
+%SystemDrive%/
+# 本机预置（含密钥，仅本机便利；绝不入库/绝不进导出）
+public/local-config.json
+
+# 早期设计小样（本地产物）
+.dsh-preview/
+-c/
+.exe/
+
+# 内部施工文档：只在本地保留，不随仓库公开
+OUTLINE.md
+AGENTS.md
+docs/PROGRESS.md
+docs/source-conversation.md

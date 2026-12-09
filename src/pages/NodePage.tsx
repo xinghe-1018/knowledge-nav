@@ -1,0 +1,629 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/Badge';
+import { Icon } from '@/components/ui/Icon';
+import { MarkdownView } from '@/components/ui/MarkdownView';
+import { ContentSkeleton } from '@/components/ui/Skeleton';
+import { isContentUpdating, shouldShowContentSkeleton } from '@/lib/contentView';
+import { EmptyState, ErrorState } from '@/components/ui/StateViews';
+import { MasteryDot, MASTERY_LABEL } from '@/components/ui/MasteryDot';
+import { XpBar } from '@/components/ui/GameHud';
+import { DifficultyMeter } from '@/components/ui/DifficultyMeter';
+import { DIFFICULTY_META, nodeDepthOf, resolveNodeDifficulty } from '@/services/difficulty';
+import { collectQuizGaps } from '@/services/quizPortrait';
+import { TermPopover } from '@/components/TermPopover';
+import { ExampleCallout, ExamplePlaceholder } from '@/components/ExampleCallout';
+import { GenealogyDrawer } from '@/components/GenealogyDrawer';
+import { useCognitionStore } from '@/stores/cognitionStore';
+import { useViewStore } from '@/stores/viewStore';
+import { useAppBack, useTrailNavigate } from '@/lib/appNav';
+import { useSettingsStore } from '@/stores/settingsStore';
+import { RELATION_META } from '@/lib/demo';
+import { canonicalKeyOf } from '@/lib/canonicalKey';
+import { buildSubjectIndex } from '@/services/subjects';
+import { stripDuplicateHeading, stripExampleSection } from '@/services/markup';
+import { generateCandidateBatch } from '@/services/candidateEngine';
+import { openCandidatePage } from '@/services/candidateSelection';
+import { linkChildToParent } from '@/services/hierarchy';
+import { ensureNodeContent, isMockContent } from '@/services/nodeContent';
+import { recordCorrection, recordNodeOpen, recordNodeStudied, setUserMark } from '@/services/genealogy';
+import { openNodeContent, openTermDetail, openTree, saveScrollTop, trailEntries } from '@/services/viewNavigator';
+import { resolveOrCreateConceptNode } from '@/services/measurement';
+import type { CandidateBatch, CandidateItem, Confidence, NodeContent, UserNodeState, ViewStackEntry, ViewType } from '@/types';
+
+const CONF_TONE: Record<Confidence, 'success' | 'warning' | 'danger'> = { high: 'success', medium: 'warning', low: 'danger' };
+const CONF_LABEL: Record<Confidence, string> = { high: '高置信', medium: '中置信', low: '低置信' };
+/** 面包屑里非内容层视图的中文名（否则会露出 'quiz' / 'tree' 这类内部类型名）。 */
+const VIEW_LABEL: Record<ViewType, string> = {
+  entry: '入口',
+  onboarding: '自述',
+  quiz: '测量',
+  'node-content': '内容',
+  'term-detail': '术语',
+  tree: '知识树',
+};
+
+const MARKS = [
+  ['understood', 'check', '理解'],
+  ['blurry', 'info', '模糊'],
+  ['confused', 'x', '没懂'],
+] as const;
+
+/**
+ * 节点内容页（§9.4，M2 接线）：
+ * - 懒生成：进入才调 T6（流式），命中节点缓存不再烧 token；
+ * - 候选批：candidateEngine（配比 / 掌握度过滤 / 历史 label 排除 / H5 整批换）；
+ * - 点候选：candidateSelection 解析 canonicalKey + T9 别名 → 建壳节点 + 连边 + 压栈；
+ * - 术语弹窗不压栈、详细页压栈（H8/H9）；标记 / 纠错写真实谱系证据（§6.4）。
+ */
+export function NodePage() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const back = useAppBack();
+  const goTrail = useTrailNavigate();
+  const mockMode = useSettingsStore((s) => s.mockMode);
+
+  const nodes = useCognitionStore((s) => s.nodes);
+  const edges = useCognitionStore((s) => s.edges);
+  const states = useCognitionStore((s) => s.states);
+  const stack = useViewStore((s) => s.stack);
+
+  const routeKey = decodeURIComponent(id ?? '');
+  const node = useMemo(() => {
+    if (nodes[routeKey] !== undefined) return nodes[routeKey];
+    // 标记里的 [[kw:canonicalKey]] / 旧链接按 canonicalKey 兜底解析
+    const key = canonicalKeyOf(routeKey);
+    return Object.values(nodes).find((n) => n.canonicalKey === key || n.canonicalKey === routeKey);
+  }, [nodes, routeKey]);
+  const nodeId = node?.id;
+  const state: UserNodeState | undefined = nodeId === undefined ? undefined : states[nodeId];
+  /** 难度（m06170）：模型给的最可信，缺了按主父链深度估算，界面上如实区分「估算」。 */
+  const nodeDifficulty = useMemo(
+    () => (node === undefined ? undefined : resolveNodeDifficulty(node, nodeDepthOf(nodes, node.id))),
+    [node, nodes],
+  );
+  /** 这个知识点属于哪几门学科（m04332：两门学科共用同一节点时给「跨学科」提示）。 */
+  const subjectIndex = useMemo(() => buildSubjectIndex(nodes, edges), [nodes, edges]);
+  const subjectLabels = nodeId === undefined ? [] : (subjectIndex.subjectLabelsOf.get(nodeId) ?? []);
+
+  const [content, setContent] = useState<NodeContent | null>(null);
+  const [streaming, setStreaming] = useState('');
+  const [contentLoading, setContentLoading] = useState(false);
+  const [contentError, setContentError] = useState<string | null>(null);
+  const [cacheHit, setCacheHit] = useState(false);
+
+  const [batch, setBatch] = useState<CandidateBatch | null>(null);
+  const [candidatesLoading, setCandidatesLoading] = useState(false);
+  const [candidatesError, setCandidatesError] = useState<string | null>(null);
+  const [candidateNote, setCandidateNote] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  const [termKey, setTermKey] = useState<string | null>(null);
+  const [drawer, setDrawer] = useState(false);
+  const [correctionOpen, setCorrectionOpen] = useState(false);
+  const [correctionText, setCorrectionText] = useState('');
+  const [markBusy, setMarkBusy] = useState(false);
+
+  const requestRef = useRef(0);
+  const enteredAtRef = useRef<number>(Date.now());
+  const reachedBottomRef = useRef(false);
+  const studiedRef = useRef(false);
+
+  const loadContent = useCallback(
+    async (force: boolean) => {
+      if (nodeId === undefined) return;
+      requestRef.current += 1;
+      const token = requestRef.current;
+      setContentError(null);
+      setContentLoading(true);
+      setStreaming('');
+      try {
+        const result = await ensureNodeContent(nodeId, {
+          ...(force ? { force: true } : {}),
+          onDelta: (snapshot) => {
+            if (requestRef.current !== token) return;
+            setStreaming(snapshot);
+          },
+        });
+        if (requestRef.current !== token) return;
+        setContent(result.content);
+        setCacheHit(result.cacheHit);
+        setStreaming('');
+      } catch (caught) {
+        if (requestRef.current !== token) return;
+        setContentError(caught instanceof Error ? caught.message : String(caught));
+      } finally {
+        if (requestRef.current === token) setContentLoading(false);
+      }
+    },
+    [nodeId],
+  );
+
+  // 进入节点：记一条 behavior 证据 + 懒生成正文（有缓存则不重复调 T6）
+  useEffect(() => {
+    if (node === undefined) return undefined;
+    enteredAtRef.current = Date.now();
+    reachedBottomRef.current = false;
+    studiedRef.current = false;
+    recordNodeOpen(node.id);
+    // 非 mock 模式下忽略 mock 时期生成的正文（避免看到「演示关卡（mock）」这类文案）
+    setContent(node.content !== undefined && !(mockMode !== true && isMockContent(node.content)) ? node.content : null);
+    void loadContent(false);
+    // 回退 / 重进恢复滚动现场（§6.3 / H6 只退视图但保留现场，审计 MINOR-14）
+    const savedScroll = useViewStore.getState().stack.find((e) => e.nodeId === node.id)?.scrollTop ?? 0;
+    if (savedScroll > 0) window.requestAnimationFrame(() => window.scrollTo(0, savedScroll));
+
+    const timer = window.setInterval(() => {
+      if (studiedRef.current) return;
+      const dwellMs = Date.now() - enteredAtRef.current;
+      if (dwellMs < 20_000) return;
+      studiedRef.current = true;
+      recordNodeStudied(node.id, { dwellMs, reachedBottom: reachedBottomRef.current });
+    }, 4_000);
+
+    let lastScrollSave = 0;
+    const onScroll = () => {
+      const doc = document.documentElement;
+      if (doc.scrollTop + window.innerHeight >= doc.scrollHeight - 64) reachedBottomRef.current = true;
+      // 节流记录滚动位置到栈顶视图（回退恢复用），避免每次 scroll 都写 store
+      const now = Date.now();
+      if (now - lastScrollSave >= 250) {
+        lastScrollSave = now;
+        saveScrollTop(window.scrollY);
+      }
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('scroll', onScroll);
+      if (!studiedRef.current) {
+        recordNodeStudied(node.id, {
+          dwellMs: Date.now() - enteredAtRef.current,
+          reachedBottom: reachedBottomRef.current,
+        });
+      }
+    };
+    // 只按节点 id 重跑：正文写回会更新 nodes 对象，但不应触发重新生成
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [node?.id, loadContent]);
+
+  // 候选批：进入节点生成一批；刷新走 refresh=true（H5 整批换 + 交集≥3 重试）
+  useEffect(() => {
+    if (nodeId === undefined) return undefined;
+    // 回退 / 重进已有候选批的节点：复用栈顶记录的 batchId，不重烧 T5（审计 MAJOR-8）。
+    // 刷新（refreshTick>0）仍整批重生成（H5）。
+    if (refreshTick === 0) {
+      const stack = useViewStore.getState().stack;
+      const top = stack[stack.length - 1];
+      const reused = top?.nodeId === nodeId && top.batchId !== undefined
+        ? useCognitionStore.getState().batches[top.batchId]
+        : undefined;
+      if (reused !== undefined) {
+        setBatch(reused);
+        setCandidatesError(null);
+        setCandidateNote(null);
+        setCandidatesLoading(false);
+        return undefined;
+      }
+    }
+    let cancelled = false;
+    setCandidatesLoading(true);
+    setCandidatesError(null);
+    generateCandidateBatch({ parentNodeId: nodeId, ...(refreshTick > 0 ? { refresh: true } : {}) })
+      .then((result) => {
+        if (cancelled) return;
+        setBatch(result.batch);
+        useViewStore.getState().patchTop({ batchId: result.batch.id });
+        const notes: string[] = [];
+        if (result.filteredOut > 0) notes.push('已过滤 ' + result.filteredOut + ' 个不够格候选（已掌握 / 重复）');
+        if (result.regenerated) notes.push('与本批交集过大，已重新生成一次');
+        setCandidateNote(notes.length > 0 ? notes.join(' · ') : null);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setCandidatesError(caught instanceof Error ? caught.message : String(caught));
+      })
+      .finally(() => {
+        if (!cancelled) setCandidatesLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [nodeId, refreshTick]);
+
+  const refreshCandidates = () => {
+    if (candidatesLoading) return;
+    setRefreshTick((n) => n + 1);
+  };
+
+  const openCandidate = async (item: CandidateItem) => {
+    if (batch === null || opening !== null) return;
+    setOpening(item.canonicalKey);
+    setCandidatesError(null);
+    try {
+      const result = await openCandidatePage(batch.id, item.canonicalKey);
+      navigate('/node/' + encodeURIComponent(result.nodeId));
+    } catch (caught) {
+      setCandidatesError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setOpening(null);
+    }
+  };
+
+  const openKw = (key: string, displayText?: string) => {
+    const newId = resolveOrCreateConceptNode({ canonicalKey: key, label: displayText ?? key });
+    // 正文里点关键词 = 从当前节点往下钻：必须记下父子关系，否则知识树里这些节点会变成互不相干的根
+    // （2026-12-08 用户 m02962「没有先后顺序」的直接原因，见 OUTLINE §12.am）。
+    if (nodeId !== undefined) linkChildToParent(nodeId, newId);
+    openNodeContent(newId);
+    navigate('/node/' + encodeURIComponent(newId));
+  };
+
+  const mark = async (value: 'understood' | 'blurry' | 'confused') => {
+    if (nodeId === undefined) return;
+    setMarkBusy(true);
+    try {
+      setUserMark(nodeId, value);
+    } finally {
+      setMarkBusy(false);
+    }
+  };
+
+  const submitCorrection = async () => {
+    if (nodeId === undefined) return;
+    const text = correctionText.trim();
+    if (text.length === 0) return;
+    recordCorrection(nodeId, text);
+    setCorrectionOpen(false);
+    setCorrectionText('');
+    await loadContent(true);
+  };
+
+  const quizSessions = useCognitionStore((s) => s.quizSessions);
+  const quizGap = node === undefined ? undefined : collectQuizGaps(quizSessions, { mockMode }).get(node.canonicalKey);
+  const items = batch?.items ?? [];
+  const currentMark = state?.mastery;
+
+  // 键盘：1–5 选候选、R 刷新、Esc 关浮层（输入框内不拦截）
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      if (event.key === 'Escape') { setTermKey(null); setDrawer(false); setCorrectionOpen(false); return; }
+      if (event.key === 'r' || event.key === 'R') { refreshCandidates(); return; }
+      const n = Number(event.key);
+      if (n >= 1 && n <= 9) {
+        const item = items[n - 1];
+        if (item !== undefined) void openCandidate(item);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  });
+
+  if (node === undefined) {
+    return (
+      <div>
+        <PageTopBar onBack={back} crumbs={[]} currentNodeLabel="未知节点" onTree={() => { openTree(); navigate('/tree'); }} onDrawer={() => setDrawer(true)} />
+        <EmptyState
+          icon="search"
+          title="没有找到这个节点"
+          description={'节点「' + routeKey + '」不在当前工作副本里。可以从入口重新开始，或在知识树里找已有概念。'}
+          action={<div className="flex gap-2"><Button variant="primary" onClick={() => navigate('/entry')}>回入口</Button><Button variant="secondary" onClick={() => navigate('/tree')}>看知识树</Button></div>}
+        />
+        <GenealogyDrawer open={drawer} onClose={() => setDrawer(false)} />
+      </div>
+    );
+  }
+
+  // 流式阶段：既有旧正文（重新生成）时也优先显示正在写的新正文，避免两张正文同时在场
+  const streamingNow = contentLoading && streaming.length > 0;
+
+  // 标题区在「生成中 / 完成后」共用：完成后不要因为标题、徽章插进来而把正文整体往下推（m07797）
+  const nodeHeading = (
+    <>
+            <div className="mb-1 flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">{node.label}</h1>
+              <Badge tone="neutral" icon={<Icon name="layers" size={12} />}>粒度 {node.granularity}</Badge>
+              {nodeDifficulty !== undefined ? (
+                <Badge
+                  tone="outline"
+                  title={
+                    '难度：' + DIFFICULTY_META[nodeDifficulty.level].label + '（' + nodeDifficulty.level + '/5）· '
+                    + DIFFICULTY_META[nodeDifficulty.level].hint
+                    + (nodeDifficulty.source === 'structure'
+                      ? '\n这是按层级估算的（模型还没给这个概念打分）——打开正文后会由模型给出更准的难度。'
+                      : '\n模型根据前置依赖与推理步数判断。')
+                  }
+                  aria-label={'难度 ' + DIFFICULTY_META[nodeDifficulty.level].label + ' ' + nodeDifficulty.level + '/5'}
+                >
+                  <span className="inline-flex items-center gap-1.5"><DifficultyMeter level={nodeDifficulty.level} size="xs" />难度 {DIFFICULTY_META[nodeDifficulty.level].label}</span>
+                </Badge>
+              ) : null}
+              {subjectLabels.length > 0 ? <Badge tone="neutral" icon={<Icon name="book" size={12} />}>学科 {subjectLabels.join(' · ')}</Badge> : null}
+              {subjectLabels.length > 1 ? (
+                <Badge
+                  tone="outline"
+                  icon={<Icon name="link" size={12} />}
+                  title={'跨学科重叠：这个知识点同时属于 ' + subjectLabels.join('、') + '，两门学科的图谱里都会出现它，学习记录也共用同一份（不是两份进度）。'}
+                >
+                  跨学科重叠
+                </Badge>
+              ) : null}
+              {content !== null ? <Badge tone={CONF_TONE[content.confidence]}>{CONF_LABEL[content.confidence]}</Badge> : null}
+              {state ? <Badge tone="outline" icon={<MasteryDot mastery={state.mastery} size={8} />}>{MASTERY_LABEL[state.mastery]}</Badge> : null}
+              {isContentUpdating({ hasContent: content !== null, contentLoading }) && !streamingNow ? (
+                <Badge tone="outline" icon={<Icon name="refresh" size={12} />} title="这份正文需要按最新规则重新生成一次；旧内容先留着看，新内容到了会整块替换。">
+                  更新中
+                </Badge>
+              ) : null}
+              {cacheHit ? <Badge tone="outline" title="这份内容本地已有生成结果，直接复用、没有再花 token。想换一版就点侧栏「重新生成」（会忽略缓存真重烧）。">缓存命中</Badge> : null}
+              {quizGap ? <Badge tone="warning" icon={<Icon name="alert" size={12} />}>自测错点 ×{quizGap.count}</Badge> : null}
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              {node.kind === 'direction' ? '方向' : node.kind === 'term' ? '术语' : '关键词'} · 访问 {state?.visitCount ?? 0} 次
+              {state?.evidence.length ? ' · 证据 ' + state.evidence.length + ' 条' : ''}
+              {content === null ? ' · 正在生成正文…' : ''}
+            </p>
+    </>
+  );
+
+  return (
+    <div>
+      <PageTopBar
+        onBack={back}
+        // 面包屑不显示知识树这种中转视图：从「机器学习」绕到树再进「强化学习」，链上只留「机器学习 › 强化学习」（m07198）
+        crumbs={trailEntries(stack).map((entry) => ({
+          // 测量/自述这类过程视图用固定名字（否则会和前后两个「计算机」节点标题连成一片）
+          label: entry.type === 'quiz' || entry.type === 'onboarding'
+            ? VIEW_LABEL[entry.type]
+            : nodes[entry.nodeId ?? '']?.label ?? VIEW_LABEL[entry.type] ?? '节点',
+          entry,
+        }))}
+        onCrumb={goTrail}
+        currentNodeLabel={node.label}
+        onTree={() => { openTree(); navigate('/tree'); }}
+        onDrawer={() => setDrawer(true)}
+      />
+
+      {/* 骨架只给「压根没有正文可看」的情况；已有正文时重新生成不铺骨架，
+          否则页面上会同时出现上面一片骨架 + 下面已经加载好的正文（m08594） */}
+      {shouldShowContentSkeleton({ hasContent: content !== null, contentLoading, streamingLength: streaming.length }) ? (
+        <ContentSkeleton />
+      ) : null}
+      {contentError ? (
+        <ErrorState
+          description={contentError}
+          onRetry={() => void loadContent(true)}
+          hint={mockMode ? 'mock 模式下不应失败；可重试或检查 llm 网关。' : '检查 Base URL / API Key 或稍后重试。'}
+          extra={
+            mockMode ? undefined : (
+              <Button size="sm" variant="ghost" icon={<Icon name="settings" size={14} />} onClick={() => navigate('/settings')}>
+                去设置模型
+              </Button>
+            )
+          }
+        />
+      ) : null}
+
+      {content !== null || streamingNow ? (
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <article className="peel-in min-w-0">
+            {content !== null && quizGap?.last ? (
+              <Card className="mb-4 border-2 border-dashed border-warning bg-warning-soft/50 p-4">
+                <p className="flex items-center gap-1.5 text-xs font-extrabold text-warning"><Icon name="alert" size={14} />这关你自测时栽过（{quizGap.count} 次）</p>
+                <p className="mt-2 text-sm text-ink">{quizGap.last.prompt}</p>
+                <p className="mt-1 text-xs text-muted">当时：{quizGap.last.kind === 'dont-know' ? '标记不会' : quizGap.last.userAnswer} · 正确：{quizGap.last.correctAnswer}</p>
+                <p className="mt-1 text-xs leading-5 text-ink-soft">{quizGap.last.explanation}</p>
+                <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="ghost" icon={<Icon name="scroll" size={14} />} onClick={() => navigate('/quiz?session=' + encodeURIComponent(quizGap.sessionId))}>回看那次报告</Button><Button size="sm" variant="ghost" icon={<Icon name="chest" size={14} />} onClick={() => navigate('/mistakes')}>错题本重练</Button></div>
+              </Card>
+            ) : null}
+            {nodeHeading}
+
+
+            {content?.disputed ? (
+              <div className="mb-4 mt-3 flex items-center gap-2 rounded-md border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-warning">
+                <Icon name="alert" size={15} /> 此内容存在争议（或属高风险领域），请优先核实来源。
+              </div>
+            ) : null}
+
+            {/* 辅助理解的例子（m07570）：固定在正文最前面，不让它被模型埋在中段。
+                流式阶段先放同款占位卡（m07577）：否则例子在完成瞬间插到最前面，正文整体往下跳、看起来「闪一下」。 */}
+            {content?.example !== undefined && !streamingNow ? (
+              <ExampleCallout
+                example={content.example}
+                onTermClick={(key) => {
+                  if (nodeId !== undefined) useCognitionStore.getState().recordTermOpen(nodeId, key);
+                  setTermKey(key);
+                }}
+                onKwClick={openKw}
+              />
+            ) : streamingNow ? (
+              <ExamplePlaceholder />
+            ) : null}
+
+            <MarkdownView
+              // 例子由上方 ExampleCallout 单独呈现：正文里模型自己写的「例子/示例」小节要切掉，
+              // 否则页面上会出现两个例子（2026-12-09 用户反馈）
+              content={stripExampleSection(stripDuplicateHeading(streamingNow ? streaming : content?.markdown ?? '', node.label))}
+              onTermClick={(key) => {
+                if (nodeId !== undefined) useCognitionStore.getState().recordTermOpen(nodeId, key);
+                setTermKey(key);
+              }}
+              onKwClick={openKw}
+              className="mt-4"
+            />
+
+            {content !== null ? (<>
+            <section className="mt-8 border-t border-line pt-5">
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink"><Icon name="book" size={15} className="text-muted" />来源</h2>
+              {content.sources.length === 0 ? (
+                <p className="text-sm text-muted">这次生成没有给出可列出的来源——把它当线索，不当结论。</p>
+              ) : (
+                <ul className="space-y-2">
+                  {content.sources.map((s, i) => (
+                    <li key={i} className="flex items-center gap-2 text-sm text-ink-soft">
+                      <Badge tone="outline">{s.type}</Badge>
+                      <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                      <span className="text-xs text-muted">未核实</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="mt-6 rounded-lg border border-line bg-surface p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="mr-1 text-xs text-muted">我现在：</span>
+                {MARKS.map(([m, icon, text]) => (
+                  <Button
+                    key={m}
+                    size="sm"
+                    variant={currentMark === m ? 'primary' : 'secondary'}
+                    loading={markBusy && currentMark !== m}
+                    icon={<Icon name={icon} size={14} />}
+                    onClick={() => void mark(m)}
+                    aria-pressed={currentMark === m}
+                  >
+                    {text}
+                  </Button>
+                ))}
+                <Button size="sm" variant="ghost" className="ml-auto" icon={<Icon name="alert" size={14} />} onClick={() => setCorrectionOpen((v) => !v)}>
+                  纠错
+                </Button>
+                <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={14} />} loading={contentLoading} onClick={() => void loadContent(true)} title="忽略缓存重新生成（会烧 token）">
+                  重新生成
+                </Button>
+              </div>
+              {correctionOpen ? (
+                <div className="mt-3 rounded-md border border-line bg-paper p-3">
+                  <textarea
+                    className="min-h-20 w-full rounded-md border border-line bg-surface p-2.5 text-sm text-ink focus:border-accent-line focus:outline-none"
+                    placeholder="例如：第三段的定义写反了…"
+                    value={correctionText}
+                    onChange={(e) => setCorrectionText(e.target.value)}
+                    aria-label="纠错内容"
+                  />
+                  <div className="mt-2 flex justify-end gap-2">
+                    <Button size="sm" variant="ghost" onClick={() => setCorrectionOpen(false)}>取消</Button>
+                    <Button size="sm" variant="primary" disabled={correctionText.trim().length === 0} onClick={() => void submitCorrection()}>提交并重生成</Button>
+                  </div>
+                </div>
+              ) : null}
+            </section>
+            </>) : null}
+          </article>
+
+          <aside className="min-w-0">
+            <div className="peel-in chip-quest mb-3 space-y-2 rounded-xl border border-line bg-surface p-4 sticker">
+              <p className="flex items-center gap-1.5 text-xs font-extrabold text-ink"><Icon name="campfire" size={14} className="text-warning" />营地状态</p>
+              <XpBar value={state?.confidence ?? 0} label={'掌握 · ' + MASTERY_LABEL[state?.mastery ?? 'unknown']} />
+              <p className="text-[11px] text-muted">证据 {state?.evidence.length ?? 0} 条 · 访问 {state?.visitCount ?? 0} 次</p>
+            </div>
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-ink">继续探索</h2>
+              <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={14} />} onClick={refreshCandidates} loading={candidatesLoading} title="整批换（R）">
+                刷新 <kbd className="ml-1 rounded border border-line px-1 text-[10px] text-muted">R</kbd>
+              </Button>
+            </div>
+            {candidatesLoading && batch === null ? (
+              <div className="space-y-3">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-[72px] animate-pulse-soft rounded-lg bg-sunken" />)}</div>
+            ) : candidatesError ? (
+              <ErrorState description={candidatesError} onRetry={refreshCandidates} />
+            ) : items.length === 0 ? (
+              <EmptyState icon="compass" title="这批没刷出合适的候选" description="按 R 换一批，或去知识树看看已经点亮的节点。" action={<Button size="sm" variant="secondary" onClick={refreshCandidates}>刷新</Button>} />
+            ) : (
+              <div key={batch?.id ?? 'none'} className="kn-crossfade space-y-3">
+                {items.map((item, i) => {
+                  const meta = RELATION_META[item.relation];
+                  return (
+                    <button
+                      key={item.canonicalKey}
+                      type="button"
+                      disabled={opening !== null}
+                      onClick={() => void openCandidate(item)}
+                      className="group chip-quest flex w-full items-start gap-3 rounded-xl border border-line bg-surface p-4 text-left pressable hover:border-accent-line hover:bg-accent-soft/40 hover:shadow-card disabled:opacity-60"
+                    >
+                      <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line bg-sunken font-mono text-xs font-bold text-muted group-hover:border-accent group-hover:bg-accent group-hover:text-white">
+                        {opening === item.canonicalKey ? <Icon name="loader" size={12} className="animate-spin" /> : i + 1}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <Icon name={meta.icon} size={14} className="text-accent" />
+                          <span className="truncate text-sm font-medium text-ink">{item.label}</span>
+                        </span>
+                        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
+                          <span className="truncate">{item.reason}</span>
+                          {item.difficulty !== undefined ? (
+                            <span className="ml-auto inline-flex shrink-0 items-center gap-1" title={'这个候选的难度：' + DIFFICULTY_META[item.difficulty].label + '（' + item.difficulty + '/5）· ' + DIFFICULTY_META[item.difficulty].hint}>
+                              <DifficultyMeter level={item.difficulty} size="xs" />
+                              <span className="text-[10px]">{DIFFICULTY_META[item.difficulty].label}</span>
+                            </span>
+                          ) : null}
+                        </span>
+                      </span>
+                      <Badge tone={item.relation === 'subtopic' ? 'accent' : item.relation === 'application' ? 'success' : item.relation === 'confusable' ? 'warning' : 'outline'}>{meta.label}</Badge>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {candidateNote ? <p className="mt-3 rounded-md bg-sunken px-2.5 py-2 text-[11px] leading-5 text-muted">{candidateNote}</p> : null}
+          </aside>
+        </div>
+      ) : null}
+
+      {termKey ? (
+        <TermPopover
+          termKey={termKey}
+          context={node.label}
+          onClose={() => setTermKey(null)}
+          onOpenDetail={(key) => {
+            openTermDetail(key, key, node.id);
+            navigate('/term/' + encodeURIComponent(key) + '?node=' + encodeURIComponent(node.id));
+          }}
+        />
+      ) : null}
+      <GenealogyDrawer open={drawer} onClose={() => setDrawer(false)} nodeId={node.id} />
+    </div>
+  );
+}
+
+function PageTopBar({
+  onBack, crumbs, onCrumb, currentNodeLabel, onTree, onDrawer,
+}: {
+  /* 面包屑按栈项跳转：先截栈再导航（m07333，见 useTrailNavigate），不能整页刷新 */
+  onBack: () => void;
+  crumbs: Array<{ label: string; entry: ViewStackEntry }>;
+  onCrumb?: (entry: ViewStackEntry) => void;
+  currentNodeLabel: string;
+  onTree: () => void;
+  onDrawer: () => void;
+}) {
+  return (
+    <div className="mb-5 flex flex-wrap items-center gap-2 text-sm">
+      <Button size="sm" variant="ghost" icon={<Icon name="arrow-left" size={15} />} onClick={onBack}>回退</Button>
+      <nav className="flex min-w-0 flex-wrap items-center gap-1 text-muted" aria-label="面包屑">
+        {crumbs.slice(0, -1).map((crumb, i) => (
+          <span key={crumb.entry.viewId + i} className="flex items-center gap-1">
+            <button
+              type="button"
+              className="max-w-40 truncate rounded px-1 hover:text-accent"
+              onClick={() => (onCrumb === undefined ? undefined : onCrumb(crumb.entry))}
+            >
+              {crumb.label}
+            </button>
+            <Icon name="chevron-right" size={13} className="text-line-strong" />
+          </span>
+        ))}
+        <span className="truncate px-1 font-medium text-ink">{currentNodeLabel}</span>
+      </nav>
+      <div className="ml-auto flex items-center gap-2">
+        <Button size="sm" variant="ghost" icon={<Icon name="network" size={15} />} onClick={onDrawer}>谱系</Button>
+        <Button size="sm" variant="ghost" icon={<Icon name="network" size={15} />} onClick={onTree}>知识树</Button>
+      </div>
+    </div>
+  );
+}
