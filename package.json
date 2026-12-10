@@ -1,8 +1,34 @@
 {
   "name": "knowledge-nav",
-  "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
+  "bin": {
+    "knowledge-nav": "launcher/launch.mjs"
+  },
+  "files": [
+    "dist/",
+    "launcher/launch.mjs",
+    "launcher/serve.mjs",
+    "launcher/icon.ico",
+    "electron/",
+    "README.md",
+    "docs/screenshots/",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "knowledge-graph",
+    "learning",
+    "llm",
+    "knowledge-tree",
+    "local-first"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "description": "LLM 驱动的关键词节点导航学习助手：诊断认知边界 → 自主选关键词下钻/发散 → 个人知识谱系。纯前端本地 Web，无后端、无遥测。",
   "scripts": {
     "start": "node launcher/launch.mjs",

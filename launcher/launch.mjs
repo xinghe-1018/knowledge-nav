@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // knowledge-nav 启动器：检查依赖 → 按需构建 → 起本地服务 → 打开浏览器。
 // 用法：node launcher/launch.mjs [--port 4173] [--no-open] [--rebuild]
 // 环境变量：KN_PORT / KN_NO_OPEN=1 / KN_BUILD=auto|always|never
@@ -82,7 +83,11 @@ function newestMtime(targets) {
   return newest;
 }
 
+/** 从 npm 装下来的发行版：没有源码树，只有预构建好的 dist。这种形态不能也不需要 npm install / build。 */
+const isPrebuiltDistribution = !fs.existsSync(path.join(root, 'src')) && fs.existsSync(path.join(root, 'dist', 'index.html'));
+
 function needsInstall() {
+  if (isPrebuiltDistribution) return false;
   const marker = path.join(root, 'node_modules', '.package-lock.json');
   if (!fs.existsSync(path.join(root, 'node_modules', 'vite'))) return true;
   if (!fs.existsSync(marker)) return false;
@@ -90,6 +95,7 @@ function needsInstall() {
 }
 
 function needsBuild() {
+  if (isPrebuiltDistribution) return false;
   if (buildMode === 'always') return true;
   if (buildMode === 'never') return false;
   const distIndex = path.join(root, 'dist', 'index.html');
@@ -153,6 +159,10 @@ async function main() {
     step('首次运行（或依赖有更新），安装依赖，可能需要几分钟…');
     run('npm', ['install', '--no-audit', '--no-fund']);
     step('依赖安装完成（' + elapsed() + '）');
+  }
+
+  if (isPrebuiltDistribution) {
+    step('使用发布包自带的预构建 dist（无需安装依赖与构建）');
   }
 
   if (needsBuild()) {
