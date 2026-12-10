@@ -10,19 +10,19 @@ LLM 驱动的「关键词节点导航」学习助手——先诊断你的认知�
 
 **入口向导**：先选方向（可逐级细分），再自述印象或直接开始小测，最后落到认知边界报告。
 
-![入口向导](docs/screenshots/entry.png)
+![入口向导](https://raw.githubusercontent.com/xinghe-1018/knowledge-nav/main/docs/screenshots/entry.png)
 
 **知识点正文**：一句话定义、关键机制、常见误区，正文里的术语是胶囊，右侧是「下一词」候选——点哪个才生成哪个。
 
-![知识点正文](docs/screenshots/node.png)
+![知识点正文](https://raw.githubusercontent.com/xinghe-1018/knowledge-nav/main/docs/screenshots/node.png)
 
 **知识树**：根在上、层级往下生长；卡片越宽表示往下还有越多概念，圆点填充表示看过没，小格是难度。
 
-![知识树](docs/screenshots/tree.png)
+![知识树](https://raw.githubusercontent.com/xinghe-1018/knowledge-nav/main/docs/screenshots/tree.png)
 
 **术语库**：跨知识点自动收集的术语，按难度排序，点开是简介弹窗，可再看详细页。
 
-![术语库](docs/screenshots/terms.png)
+![术语库](https://raw.githubusercontent.com/xinghe-1018/knowledge-nav/main/docs/screenshots/terms.png)
 
 ## 文档
 - [DESIGN.md](DESIGN.md) — 设计系统（暖纸底 / 墨黑 / 语义多色，胶囊化胶囊组件与动效口径）
