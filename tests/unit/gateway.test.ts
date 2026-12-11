@@ -258,3 +258,65 @@ describe('llmGateway 校验 / 重试 / 缓存（OUTLINE §7.1）', () => {
     expect((error as LlmError).lastRaw).toBe('{"oops":1}');
   });
 });
+
+describe('T1 换一批的缓存键与跳过缓存（M10.4 / OUTLINE-M10 §3.4.2）', () => {
+  const EXCLUDE_3 = ['监督学习', '无监督学习', '强化学习'];
+
+  it('refreshIndex 进缓存键：换一批不命中首批缓存，同批再来才命中', async () => {
+    const firstOut = buildMockOutput('T1', T1_INPUT) as object;
+    const refreshedOut = buildMockOutput('T1', { ...T1_INPUT, excludeLabels: EXCLUDE_3, refreshIndex: 1 }) as object;
+    const provider = new ScriptedProvider([firstOut, refreshedOut]);
+    const cache = new MemoryLlmCache();
+    const { gateway } = makeGateway(provider, { cache });
+
+    const first = await gateway.run('T1', T1_INPUT);
+    const refreshed = await gateway.run('T1', { ...T1_INPUT, excludeLabels: EXCLUDE_3, refreshIndex: 1 });
+    expect(first.cacheHit).toBe(false);
+    expect(refreshed.cacheHit).toBe(false);
+    expect(provider.calls).toBe(2);
+    expect(refreshed.output).toEqual(refreshedOut);
+
+    const again = await gateway.run('T1', { ...T1_INPUT, excludeLabels: EXCLUDE_3, refreshIndex: 1 });
+    expect(again.cacheHit).toBe(true);
+    expect(provider.calls).toBe(2);
+  });
+
+  it('excludeLabels 数量进缓存键：同方向同批号、排除清单变长也不撞键', async () => {
+    const small = buildMockOutput('T1', { ...T1_INPUT, excludeLabels: EXCLUDE_3, refreshIndex: 1 }) as object;
+    const large = buildMockOutput('T1', { ...T1_INPUT, excludeLabels: [...EXCLUDE_3, '半监督学习', '迁移学习', '联邦学习'], refreshIndex: 1 }) as object;
+    const provider = new ScriptedProvider([small, large]);
+    const cache = new MemoryLlmCache();
+    const { gateway } = makeGateway(provider, { cache });
+
+    const a = await gateway.run('T1', { ...T1_INPUT, excludeLabels: EXCLUDE_3, refreshIndex: 1 });
+    const b = await gateway.run('T1', { ...T1_INPUT, excludeLabels: [...EXCLUDE_3, '半监督学习', '迁移学习', '联邦学习'], refreshIndex: 1 });
+    expect(a.cacheHit).toBe(false);
+    expect(b.cacheHit).toBe(false);
+    expect(provider.calls).toBe(2);
+  });
+
+  it('bypassCache 跳过缓存：H5 重试那一次真的重新调模型', async () => {
+    const out = buildMockOutput('T1', { ...T1_INPUT, excludeLabels: EXCLUDE_3, refreshIndex: 1 }) as object;
+    const provider = new ScriptedProvider([out]);
+    const cache = new MemoryLlmCache();
+    const { gateway } = makeGateway(provider, { cache });
+    const input = { ...T1_INPUT, excludeLabels: EXCLUDE_3, refreshIndex: 1 };
+
+    const first = await gateway.run('T1', input);
+    const forced = await gateway.run('T1', input, { bypassCache: true });
+    expect(first.cacheHit).toBe(false);
+    expect(forced.cacheHit).toBe(false);
+    expect(provider.calls).toBe(2);
+  });
+
+  it('换批输入也照常过排除校验：模型返回已看过的子方向会被挡', async () => {
+    const leaked = buildMockOutput('T1', T1_INPUT) as object; // 含「监督学习」，与排除清单冲突
+    const provider = new ScriptedProvider([leaked]);
+    const { gateway } = makeGateway(provider);
+    const error = await gateway
+      .run('T1', { ...T1_INPUT, excludeLabels: ['监督学习'], refreshIndex: 1 })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LlmError);
+    expect((error as Error).message).toContain('排除清单');
+  });
+});

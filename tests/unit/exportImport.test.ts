@@ -8,7 +8,7 @@ import {
 } from '@/services/persistence/exportImport';
 import type { CognitionSnapshot } from '@/services/persistence/db';
 import { DEFAULT_SETTINGS } from '@/stores/settingsStore';
-import { createConceptNode, createUserNodeState } from '@/types/factories';
+import { createConceptNode, createUserNodeState, toExportedSettings } from '@/types/factories';
 import type { Settings, ViewStackEntry } from '@/types';
 
 function makeSettings(): Settings {
@@ -67,19 +67,25 @@ describe('sha256Hex', () => {
 });
 
 describe('buildExportBundle', () => {
-  it('导出不含 apiKey 字面值，settings 里也没有该字段', async () => {
+  it('导出只含学习数据：没有 settings 键，也没有 apiKey 字面值（m10449）', async () => {
     const settings = makeSettings();
-    const bundle = await buildExportBundle(makeSnapshot(), settings, viewStack);
+    const bundle = await buildExportBundle(makeSnapshot(), viewStack);
     const text = JSON.stringify(bundle);
     expect(text).not.toContain(settings.apiKey);
-    expect(Object.keys(bundle.settings)).not.toContain('apiKey');
-    expect(bundle.settings.model).toBe('deepseek-chat');
+    expect(text).not.toContain('"settings"');
+    expect(Object.keys(bundle)).not.toContain('settings');
+    // 学习数据一样不少：节点与正文、边、掌握状态、视图栈（用户画像/自述走 selfReports）
+    expect(bundle.nodes).toHaveLength(2);
+    expect(bundle.nodes.some((node) => node.content !== undefined)).toBe(true);
+    expect(bundle.edges).toHaveLength(1);
+    expect(bundle.states).toHaveLength(1);
+    expect(bundle.viewStack).toEqual(viewStack);
     expect(bundle.schemaVersion).toBe(1);
     expect(bundle.checksum).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('checksum 能通过 verify，且与 stableStringify 重算一致', async () => {
-    const bundle = await buildExportBundle(makeSnapshot(), makeSettings(), viewStack);
+    const bundle = await buildExportBundle(makeSnapshot(), viewStack);
     const result = await verifyExportBundle(JSON.parse(JSON.stringify(bundle)));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -88,13 +94,13 @@ describe('buildExportBundle', () => {
 
   it('includeContent=false 剥掉 node.content，默认保留', async () => {
     const snapshot = makeSnapshot();
-    const withContent = await buildExportBundle(snapshot, makeSettings(), viewStack);
+    const withContent = await buildExportBundle(snapshot, viewStack);
     expect(
       withContent.nodes.every((node) => node.content === undefined || node.content.markdown.length > 0),
     ).toBe(true);
     expect(withContent.nodes.some((node) => node.content !== undefined)).toBe(true);
 
-    const stripped = await buildExportBundle(snapshot, makeSettings(), viewStack, { includeContent: false });
+    const stripped = await buildExportBundle(snapshot, viewStack, { includeContent: false });
     expect(stripped.nodes.every((node) => node.content === undefined)).toBe(true);
     expect(stripped.nodes).toHaveLength(withContent.nodes.length);
   });
@@ -102,7 +108,7 @@ describe('buildExportBundle', () => {
 
 describe('verifyExportBundle', () => {
   it('改一个字节 → checksum 失败', async () => {
-    const bundle = await buildExportBundle(makeSnapshot(), makeSettings(), viewStack);
+    const bundle = await buildExportBundle(makeSnapshot(), viewStack);
     const tampered = {
       ...bundle,
       nodes: bundle.nodes.map((node, index) =>
@@ -117,7 +123,7 @@ describe('verifyExportBundle', () => {
   });
 
   it('只改 checksum 本身 → 同样失败', async () => {
-    const bundle = await buildExportBundle(makeSnapshot(), makeSettings(), viewStack);
+    const bundle = await buildExportBundle(makeSnapshot(), viewStack);
     const result = await verifyExportBundle({ ...bundle, checksum: '0'.repeat(64) });
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -125,12 +131,26 @@ describe('verifyExportBundle', () => {
   });
 
   it('不支持的 schemaVersion 给明确中文提示', async () => {
-    const bundle = await buildExportBundle(makeSnapshot(), makeSettings(), viewStack);
+    const bundle = await buildExportBundle(makeSnapshot(), viewStack);
     const result = await verifyExportBundle({ ...bundle, schemaVersion: 2 });
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('version');
     expect(result.message).toContain('仅支持 schemaVersion 1');
+  });
+
+  it('旧导出文件（带 settings）仍校验通过：字段保留供重算，导入时忽略（m10449 向后兼容）', async () => {
+    const bundle = await buildExportBundle(makeSnapshot(), viewStack);
+    const { checksum, ...payload } = bundle;
+    void checksum;
+    // 模拟旧版本口径：把设置塞回去，并按「含 settings」重算校验和
+    const legacyPayload = { ...payload, settings: toExportedSettings(makeSettings()) };
+    const legacyFile = { ...legacyPayload, checksum: await sha256Hex(stableStringify(legacyPayload)) };
+    const result = await verifyExportBundle(JSON.parse(JSON.stringify(legacyFile)));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.bundle.settings?.model).toBe('deepseek-chat');
+    expect(result.bundle.nodes).toHaveLength(2);
   });
 
   it('结构不合法 → schema 错误', async () => {

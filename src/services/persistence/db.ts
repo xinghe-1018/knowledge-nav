@@ -10,6 +10,7 @@
  */
 import Dexie, { type Table } from 'dexie';
 import type {
+  Bookmark,
   CandidateBatch,
   ConceptNode,
   Edge,
@@ -78,6 +79,8 @@ export interface CognitionSnapshot {
 export interface WorkspaceSnapshot {
   snapshot: CognitionSnapshot;
   viewStack: ViewStackEntry[];
+  /** 想学书签（m09891）；旧库没有这张表时为空数组。 */
+  bookmarks: Bookmark[];
   settings: Settings | undefined;
   lastSavedAt: number | undefined;
 }
@@ -90,6 +93,7 @@ export class KnowledgeNavDb extends Dexie {
   quizSessions!: Table<QuizSession, string>;
   selfReports!: Table<PersistedSelfReport, number>;
   viewStack!: Table<PersistedViewStackEntry, number>;
+  bookmarks!: Table<Bookmark, string>;
   settings!: Table<SettingsRow, string>;
   meta!: Table<MetaRow, string>;
   backups!: Table<BackupRow, string>;
@@ -113,6 +117,9 @@ export class KnowledgeNavDb extends Dexie {
     });
     // version(2)：新增 LLM 输出持久缓存表（审计 MAJOR-2，刷新后 T6/T7/T8 免重烧）。
     this.version(2).stores({ llmCache: 'key' });
+    // version(3)：想学书签（m09891）。单独一张表而不是塞进 nodes/states：
+    // 书签是用户意图，不是认知记录；候选书签还没有节点（H4 懒生成），主键只能是自己的 id。
+    this.version(3).stores({ bookmarks: 'id, canonicalKey, status, createdAt' });
   }
 }
 
@@ -138,11 +145,12 @@ export async function readWorkspace(source: KnowledgeNavDb): Promise<WorkspaceSn
       source.quizSessions,
       source.selfReports,
       source.viewStack,
+      source.bookmarks,
       source.settings,
       source.meta,
     ],
     async () => {
-      const [nodeRows, edgeRows, stateRows, batchRows, sessionRows, reportRows, viewRows, settingRow, metaRow] =
+      const [nodeRows, edgeRows, stateRows, batchRows, sessionRows, reportRows, viewRows, bookmarkRows, settingRow, metaRow] =
         await Promise.all([
           source.nodes.toArray(),
           source.edges.toArray(),
@@ -151,6 +159,7 @@ export async function readWorkspace(source: KnowledgeNavDb): Promise<WorkspaceSn
           source.quizSessions.toArray(),
           source.selfReports.toArray(),
           source.viewStack.toArray(),
+          source.bookmarks.toArray(),
           source.settings.get(SETTINGS_KEY),
           source.meta.get(LAST_SAVED_AT_KEY),
         ]);
@@ -167,6 +176,7 @@ export async function readWorkspace(source: KnowledgeNavDb): Promise<WorkspaceSn
       return {
         snapshot,
         viewStack: viewRows.map(withoutSeq),
+        bookmarks: bookmarkRows,
         settings: settingRow?.value,
         lastSavedAt: typeof metaRow?.value === 'number' ? metaRow.value : undefined,
       };
@@ -185,6 +195,7 @@ export async function writeWorkspace(
   snapshot: CognitionSnapshot,
   settings: Settings,
   viewStack: ViewStackEntry[],
+  bookmarks: Bookmark[] = [],
 ): Promise<void> {
   const savedAt = Date.now();
   const nodes = Object.values(snapshot.nodes);
@@ -202,6 +213,7 @@ export async function writeWorkspace(
       source.quizSessions,
       source.selfReports,
       source.viewStack,
+      source.bookmarks,
       source.settings,
       source.meta,
     ],
@@ -214,6 +226,7 @@ export async function writeWorkspace(
         source.quizSessions.clear(),
         source.selfReports.clear(),
         source.viewStack.clear(),
+        source.bookmarks.clear(),
       ]);
 
       if (nodes.length > 0) await source.nodes.bulkPut(nodes);
@@ -223,6 +236,7 @@ export async function writeWorkspace(
       if (sessions.length > 0) await source.quizSessions.bulkPut(sessions);
       if (snapshot.selfReports.length > 0) await source.selfReports.bulkAdd(snapshot.selfReports);
       if (viewStack.length > 0) await source.viewStack.bulkAdd(viewStack);
+      if (bookmarks.length > 0) await source.bookmarks.bulkPut(bookmarks);
 
       await source.settings.put({ key: SETTINGS_KEY, value: settings });
       await source.meta.put({ key: LAST_SAVED_AT_KEY, value: savedAt });
@@ -250,6 +264,7 @@ export async function clearWorkspaceIn(source: KnowledgeNavDb): Promise<void> {
       source.quizSessions,
       source.selfReports,
       source.viewStack,
+      source.bookmarks,
       source.meta,
     ],
     async () => {
@@ -261,6 +276,7 @@ export async function clearWorkspaceIn(source: KnowledgeNavDb): Promise<void> {
         source.quizSessions.clear(),
         source.selfReports.clear(),
         source.viewStack.clear(),
+        source.bookmarks.clear(),
         source.meta.clear(),
       ]);
     },

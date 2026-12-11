@@ -8,6 +8,7 @@ import { PROVIDER_PRESETS, getProviderPreset, applyProviderPreset } from '@/lib/
 import { useSettingsStore, getSettings } from '@/stores/settingsStore';
 import { useCognitionStore, cognitionSnapshot } from '@/stores/cognitionStore';
 import { useViewStore } from '@/stores/viewStore';
+import { useBookmarkStore } from '@/stores/bookmarkStore';
 import { costLedger } from '@/services/llm/cost';
 import { llmCache } from '@/services/llm/cache';
 import { llmGateway } from '@/services/llm/gateway';
@@ -23,7 +24,7 @@ import type { ExportBundle, Settings, Theme } from '@/types';
 
 function fmt(n: number): string { return n < 1000 ? String(n) : (n / 1000).toFixed(1) + 'K'; }
 
-function countOf(bundle: Pick<ExportBundle, 'nodes' | 'edges' | 'states' | 'batches' | 'quizSessions' | 'selfReports'>) {
+function countOf(bundle: Pick<ExportBundle, 'nodes' | 'edges' | 'states' | 'batches' | 'quizSessions' | 'selfReports' | 'bookmarks'>) {
   return {
     nodes: bundle.nodes.length,
     edges: bundle.edges.length,
@@ -31,6 +32,7 @@ function countOf(bundle: Pick<ExportBundle, 'nodes' | 'edges' | 'states' | 'batc
     batches: bundle.batches.length,
     quizSessions: bundle.quizSessions.length,
     selfReports: bundle.selfReports.length,
+    bookmarks: bundle.bookmarks?.length ?? 0,
   };
 }
 
@@ -52,6 +54,7 @@ export function SettingsPage() {
   const batches = useCognitionStore((s) => s.batches);
   const quizSessions = useCognitionStore((s) => s.quizSessions);
   const selfReports = useCognitionStore((s) => s.selfReports);
+  const bookmarks = useBookmarkStore((s) => s.bookmarks);
 
   const [error, setError] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
@@ -103,6 +106,7 @@ export function SettingsPage() {
     batches: Object.keys(batches).length,
     quizSessions: Object.keys(quizSessions).length,
     selfReports: selfReports.length,
+    bookmarks: bookmarks.length,
   };
   const cacheHint = settings.mockMode
     ? '当前是 mock 模式：不写生成缓存（也不烧 token）；关掉 mock 改用真模型后，这里才会累计。'
@@ -138,11 +142,11 @@ export function SettingsPage() {
   const exportNow = async (mode: 'default' | 'as' = 'default') => {
     setExportState({ busy: true, message: null });
     try {
-      const bundle = await buildExportBundle(cognitionSnapshot(), getSettings(), useViewStore.getState().stack);
+      const bundle = await buildExportBundle(cognitionSnapshot(), useViewStore.getState().stack, { bookmarks });
       const name = exportFileName(Date.now());
       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
       const result = mode === 'as' ? await saveBlobAs(blob, name, 'knowledge-nav 备份') : await saveBlob(blob, name);
-      const detail = '（' + bundle.nodes.length + ' 节点，checksum 已计算，不含 apiKey）';
+      const detail = '（' + bundle.nodes.length + ' 节点，checksum 已计算；只含学习数据，不含设置与 apiKey）';
       setExportState({ busy: false, message: describeSave(result, name) + detail + (result.error ? ' ' + result.error : '') });
     } catch (caught) {
       setExportState({ busy: false, message: caught instanceof Error ? caught.message : String(caught) });
@@ -219,15 +223,15 @@ export function SettingsPage() {
     }
   };
 
-  const localMergeState = () => ({ snapshot: cognitionSnapshot(), viewStack: useViewStore.getState().stack });
+  const localMergeState = () => ({ snapshot: cognitionSnapshot(), viewStack: useViewStore.getState().stack, bookmarks });
 
   const applyMerged = async (mergeResult: ReturnType<typeof planMerge>) => {
-    const mergedBundle = await buildExportBundle(mergeResult.merged.snapshot, getSettings(), mergeResult.merged.viewStack);
+    const mergedBundle = await buildExportBundle(mergeResult.merged.snapshot, mergeResult.merged.viewStack, { bookmarks: mergeResult.merged.bookmarks });
     await applyOverwrite(mergedBundle);
     const c = mergeResult.conflicts.length;
     setImportState({
       busy: false,
-      message: '已合并：新增 ' + mergeResult.summary.addedNodes + ' 节点 / 合并 ' + mergeResult.summary.mergedNodes + ' 节点 / 新增 ' + mergeResult.summary.addedSessions + ' 次测量' + (c > 0 ? '（' + c + ' 项冲突已按你的选择裁决）' : '（无冲突）'),
+      message: '已合并：新增 ' + mergeResult.summary.addedNodes + ' 节点 / 合并 ' + mergeResult.summary.mergedNodes + ' 节点 / 新增 ' + mergeResult.summary.addedSessions + ' 次测量 / 新增 ' + mergeResult.summary.addedBookmarks + ' 条书签' + (c > 0 ? '（' + c + ' 项冲突已按你的选择裁决）' : '（无冲突）'),
       bundle: null,
       fileName: null,
     });
@@ -311,13 +315,14 @@ export function SettingsPage() {
     setClearStep(0);
     resetCognition();
     useViewStore.getState().resetStack();
+    useBookmarkStore.getState().clear();
     clearTermBriefMemory();
     await clearWorkspace();
   };
 
   return (
     <div>
-      <PageHeader eyebrow="配置" title="设置" subtitle="模型、学习参数、数据与成本。所有设置仅存本机，导出文件不含 apiKey。" />
+      <PageHeader eyebrow="配置" title="设置" subtitle="模型、学习参数、数据与成本。所有设置仅存本机；导出文件只含学习数据，不含设置与 apiKey。" />
       {error ? <div className="mb-4 rounded-md border border-danger/30 bg-danger-soft px-4 py-2.5 text-sm text-danger" role="alert">{error}</div> : null}
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -414,8 +419,11 @@ export function SettingsPage() {
             </Field>
             <Field label="主题" htmlFor="theme" hint="只改观感，不改任何数据；切换立即生效，刷新后保留">
               <Select id="theme" value={settings.theme} onChange={(e) => set({ theme: e.target.value as Theme })}>
-                <option value="light">纸白（light）</option>
-                <option value="dark">墨黑（dark）</option>
+                {/* 名字要对着真实像素取：亮色是米黄纸 + 橄榄墨字，暗色是深苔绿 + 米黄字，
+                     既不是「纸白」也不是「墨黑」（用户 m10350「主题名称现在不符合了」）。
+                    枚举值 light/dark 不动——导出文件与旧存档里存的是它，改的只是显示名。 */}
+                <option value="light">暖纸（米黄纸底 · 橄榄墨字）</option>
+                <option value="dark">夜营（深苔绿底 · 米黄字）</option>
               </Select>
             </Field>
           </div>
@@ -455,7 +463,7 @@ export function SettingsPage() {
           {exportState.message ? <p className="mt-3 rounded-md bg-sunken px-3 py-2 text-xs leading-5 text-ink-soft">{exportState.message}</p> : null}
           {importState.message ? <p className="mt-3 rounded-md bg-sunken px-3 py-2 text-xs leading-5 text-ink-soft">{importState.message}</p> : null}
           <p className="mt-3 text-xs leading-5 text-muted">
-            当前工作副本：{counts.nodes} 节点 · {counts.edges} 边 · {counts.states} 状态记录 · {counts.batches} 候选批 · {counts.quizSessions} 次测量 · {counts.selfReports} 份自述。
+            当前工作副本：{counts.nodes} 节点 · {counts.edges} 边 · {counts.states} 状态记录 · {counts.batches} 候选批 · {counts.quizSessions} 次测量 · {counts.selfReports} 份自述 · {counts.bookmarks} 条书签。
           </p>
           <p className="mt-1 text-xs leading-5 text-muted">
             存储地址：{typeof window === 'undefined' ? '' : window.location.origin}（学习数据按地址隔离，换端口或换浏览器会另起一份；换地址用导出 / 导入）
@@ -550,7 +558,8 @@ export function SettingsPage() {
                     return (
                       <>
                         <li>节点 {fileCounts.nodes} · 边 {fileCounts.edges} · 状态 {fileCounts.states}</li>
-                        <li>批次 {fileCounts.batches} · 测量 {fileCounts.quizSessions} · 自述 {fileCounts.selfReports}</li>
+                        <li>批次 {fileCounts.batches} · 测量 {fileCounts.quizSessions} · 自述 {fileCounts.selfReports} · 书签 {fileCounts.bookmarks}</li>
+                        <li className="flex items-center gap-1.5 text-success"><Icon name="check" size={14} />不改你的设置（模型、主题、参数都保持本机现状）</li>
                         <li className="flex items-center gap-1.5 text-success"><Icon name="check" size={14} />不含 apiKey（本机密钥不会被覆盖）</li>
                       </>
                     );

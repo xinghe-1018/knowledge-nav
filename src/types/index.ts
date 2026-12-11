@@ -3,6 +3,9 @@
  * 保证「运行时校验」与「编译期类型」永远同一份定义。
  */
 export type {
+  Bookmark,
+  BookmarkSource,
+  BookmarkStatus,
   BoundaryConcept,
   BoundaryReport,
   CandidateBatch,
@@ -47,6 +50,9 @@ export type {
 } from './schemas';
 
 export {
+  zBookmark,
+  zBookmarkSource,
+  zBookmarkStatus,
   zBoundaryConcept,
   zBoundaryReport,
   zCandidateBatch,

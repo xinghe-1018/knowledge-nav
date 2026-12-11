@@ -15,7 +15,7 @@ import { buildExportBundle } from '@/services/persistence/exportImport';
 import { useCognitionStore } from '@/stores/cognitionStore';
 import { DEFAULT_SETTINGS, useSettingsStore } from '@/stores/settingsStore';
 import { useViewStore } from '@/stores/viewStore';
-import { createConceptNode, createUserNodeState } from '@/types/factories';
+import { createConceptNode, createUserNodeState, toExportedSettings } from '@/types/factories';
 import type { Settings, ViewStackEntry } from '@/types';
 
 let dbSeq = 0;
@@ -274,29 +274,47 @@ describe('applyOverwrite（覆盖导入）', () => {
     };
     return buildExportBundle(
       snapshot,
-      makeSettings({ model: 'deepseek-reasoner' }),
       [{ viewId: 'v-remote', type: 'node-content', nodeId: node.id, scrollTop: 5, enteredAt: 2 }],
     );
   }
 
-  it('覆盖导入替换数据与视图栈，settings 用文件值但保留本机 apiKey', async () => {
-    useSettingsStore.getState().update({ apiKey: 'sk-local-secret' });
+  it('覆盖导入替换数据与视图栈，但不动本机设置（m10449）', async () => {
+    useSettingsStore.getState().update({ apiKey: 'sk-local-secret', model: '本机模型', theme: 'dark' });
     const localNode = createConceptNode({ label: '本地概念', kind: 'keyword', granularity: 2 });
     useCognitionStore.getState().upsertNode(localNode);
+    // 先把本机现场落库（应用真实的 write-through 路径）：设置不再由导入写入，
+    // 所以「导入后 DB 里的设置仍是本机值」必须建立在「本机值本来就在库里」之上。
+    await flushWorkspaceNow({ db: globalDb });
 
     const bundle = await incomingBundle();
+    expect(Object.keys(bundle)).not.toContain('settings');
     await applyOverwrite(bundle);
 
     const incomingNode = bundle.nodes[0]!;
     expect(Object.keys(useCognitionStore.getState().nodes)).toEqual([incomingNode.id]);
     expect(useViewStore.getState().stack[0]?.viewId).toBe('v-remote');
-    expect(useSettingsStore.getState().model).toBe('deepseek-reasoner');
+    // 模型 / 主题 / 密钥三项都保持本机现状
+    expect(useSettingsStore.getState().model).toBe('本机模型');
+    expect(useSettingsStore.getState().theme).toBe('dark');
     expect(useSettingsStore.getState().apiKey).toBe('sk-local-secret');
 
     const loaded = await readWorkspace(globalDb);
     expect(loaded.snapshot.nodes[incomingNode.id]?.label).toBe('支持向量机');
     expect(loaded.viewStack[0]?.scrollTop).toBe(5);
     expect(loaded.settings?.apiKey).toBe('sk-local-secret');
+    expect(loaded.settings?.model).toBe('本机模型');
+  });
+
+  it('旧文件带 settings 也照样忽略；只有 restoreSettings 才还原，apiKey 始终留本机', async () => {
+    useSettingsStore.getState().update({ apiKey: 'sk-local-secret', model: '本机模型' });
+    const legacy = { ...(await incomingBundle()), settings: toExportedSettings(makeSettings({ model: '文件里的模型' })) };
+
+    await applyOverwrite(legacy);
+    expect(useSettingsStore.getState().model).toBe('本机模型');
+
+    await applyOverwrite(legacy, { restoreSettings: true });
+    expect(useSettingsStore.getState().model).toBe('文件里的模型');
+    expect(useSettingsStore.getState().apiKey).toBe('sk-local-secret');
   });
 
   it('覆盖前自动备份，只保留最近 3 份', async () => {

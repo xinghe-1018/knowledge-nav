@@ -1,8 +1,12 @@
 /** 应用版本（导出文件记录用，OUTLINE §5 ExportBundle.appVersion）。 */
 export const APP_VERSION = '0.1.0';
 
-/** promptVersion：prompt 修改时递增，用于内容缓存失效（OUTLINE §7.1）。M1：T1–T4 换成完整 prompt。 */
-export const PROMPT_VERSION = 'm6-2';
+/**
+ * promptVersion：prompt 修改时递增，用于内容缓存失效（OUTLINE §7.1）。M1：T1–T4 换成完整 prompt。
+ * m10-1：M10.4 换一批给 T1 prompt 追加排除清单规则（8/9 条 + 第 4 条确认项），
+ * 旧 prompt 缓存必须失效一次（预期代价，T1 便宜）。
+ */
+export const PROMPT_VERSION = 'm10-1';
 
 /**
  * 「辅助理解的例子」契约版本（m07570 / 2026-12-09 用户反馈「这种完全不算是例子」）。

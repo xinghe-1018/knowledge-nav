@@ -26,6 +26,7 @@ const SettingsPage = lazyPage(() => import('@/pages/SettingsPage').then((m) => (
 const NotFoundPage = lazyPage(() => import('@/pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
 const MistakesPage = lazyPage(() => import('@/pages/MistakesPage').then((m) => ({ default: m.MistakesPage })));
 const TermsPage = lazyPage(() => import('@/pages/TermsPage').then((m) => ({ default: m.TermsPage })));
+const BookmarksPage = lazyPage(() => import('@/pages/BookmarksPage').then((m) => ({ default: m.BookmarksPage })));
 
 export const router = createBrowserRouter([
   {
@@ -40,6 +41,7 @@ export const router = createBrowserRouter([
       { path: 'term/:key', element: <TermPage /> },
       { path: 'tree', element: <TreePage /> },
       { path: 'terms', element: <TermsPage /> },
+      { path: 'bookmarks', element: <BookmarksPage /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: 'mistakes', element: <MistakesPage /> },
       { path: '*', element: <NotFoundPage /> },

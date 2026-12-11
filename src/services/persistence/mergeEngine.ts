@@ -9,7 +9,7 @@
  * - 节点按 canonicalKey 匹配（同名不同 id 视为同一概念），并入 aliases / parentIds，保留本地 content；
  * - 边去重并集；states 用 cognitionStore 已有的 mergeUserNodeStates（证据优先级 + lastVisitedAt 取更强）；
  * - batches / quizSessions 按 id 去重追加；selfReports 无 id，用内容指纹去重；
- * - settings 不合并（覆盖导入才写设置）；viewStack 用本地现场（远端的历史视图栈没有意义）。
+ * - settings 既不合并也不覆盖（m10449：导出文件不含设置，导入不改本机配置）；viewStack 用本地现场。
  */
 import {
   EVIDENCE_PRIORITY,
@@ -18,12 +18,14 @@ import {
   useCognitionStore,
 } from '@/stores/cognitionStore';
 import { getSettings, useSettingsStore } from '@/stores/settingsStore';
+import { useBookmarkStore } from '@/stores/bookmarkStore';
 import { useViewStore } from '@/stores/viewStore';
 import { newId } from '@/lib/id';
 import { APP_VERSION } from '@/lib/constants';
 import { toExportedSettings } from '@/types/factories';
 import { zSettings } from '@/types/schemas';
 import type {
+  Bookmark,
   CandidateBatch,
   ConceptNode,
   Edge,
@@ -51,6 +53,8 @@ export interface MergeSummary {
   addedSessions: number;
   addedReports: number;
   addedBatches: number;
+  /** 想学书签（m09891）：按 canonicalKey 去重后新增的条数。 */
+  addedBookmarks: number;
 }
 
 export interface MergeConflict {
@@ -62,7 +66,7 @@ export interface MergeConflict {
 }
 
 export interface PlanMergeResult {
-  merged: { snapshot: CognitionSnapshot; viewStack: ViewStackEntry[] };
+  merged: { snapshot: CognitionSnapshot; viewStack: ViewStackEntry[]; bookmarks: Bookmark[] };
   summary: MergeSummary;
   conflicts: MergeConflict[];
 }
@@ -70,6 +74,8 @@ export interface PlanMergeResult {
 export interface MergeLocalState {
   snapshot: CognitionSnapshot;
   viewStack: ViewStackEntry[];
+  /** 本机想学书签；缺省按空清单处理（旧调用方/测试不必改）。 */
+  bookmarks?: Bookmark[];
 }
 
 function edgeKeyOf(edge: Edge): string {
@@ -129,6 +135,7 @@ export function planMerge(
     addedSessions: 0,
     addedReports: 0,
     addedBatches: 0,
+    addedBookmarks: 0,
   };
   const conflicts: MergeConflict[] = [];
 
@@ -256,11 +263,41 @@ export function planMerge(
     summary.addedReports += 1;
   }
 
+  // 第六轮：想学书签（m09891）。按 canonicalKey 去重（同一概念从不同页收藏只留一条）；
+  // 本地已有的保守保留（与 content 同口径：本地的收藏位置/状态更贴近用户现状）。
+  // originViewId 一律丢掉——视图栈用本地现场，远端的 viewId 在本地栈里不存在，留着只会让
+  // 「回到收藏处」走一次必然失败的查找；originNodeId / originBatchId 重映射后仍然可用。
+  const bookmarks: Bookmark[] = [...(local.bookmarks ?? [])];
+  const bookmarkKeys = new Set(bookmarks.map((item) => item.canonicalKey));
+  for (const bookmark of incoming.bookmarks ?? []) {
+    if (bookmarkKeys.has(bookmark.canonicalKey)) continue;
+    const originNodeId = bookmark.originNodeId === undefined ? undefined : remap(bookmark.originNodeId);
+    const originBatch = bookmark.originBatchId === undefined ? undefined : batches[bookmark.originBatchId];
+    const originBatchId = originBatch !== undefined && originBatch.parentNodeId === originNodeId
+      ? originBatch.id
+      : undefined;
+    const nodeId = bookmark.nodeId === undefined ? undefined : remap(bookmark.nodeId);
+    const mapped: Bookmark = {
+      ...bookmark,
+      ...(nodeId !== undefined && nodes[nodeId] !== undefined ? { nodeId } : {}),
+      ...(originNodeId !== undefined && nodes[originNodeId] !== undefined ? { originNodeId } : {}),
+      ...(originBatchId === undefined ? {} : { originBatchId }),
+    };
+    delete mapped.originViewId;
+    if (originBatchId === undefined) delete mapped.originBatchId;
+    if (mapped.nodeId !== undefined && nodes[mapped.nodeId] === undefined) delete mapped.nodeId;
+    if (mapped.originNodeId !== undefined && nodes[mapped.originNodeId] === undefined) delete mapped.originNodeId;
+    bookmarkKeys.add(mapped.canonicalKey);
+    bookmarks.push(mapped);
+    summary.addedBookmarks += 1;
+  }
+
   return {
     merged: {
       snapshot: { nodes, edges, states, batches, quizSessions, selfReports },
       // 视图栈用本地现场：远端的历史栈指向的会话/批次未必还在，恢复它只会得到死链。
       viewStack: [...local.viewStack],
+      bookmarks,
     },
     summary,
     conflicts,
@@ -293,10 +330,16 @@ export function snapshotFromExportBundle(bundle: ExportBundle): CognitionSnapsho
 export interface ApplyOverwriteOptions {
   /** 覆盖前自动备份工作副本，默认 true（§6.5）。 */
   backup?: boolean;
+  /**
+   * 是否按文件还原设置，默认 false（m10449）。用户导入永远不动本机配置；
+   * 只有「恢复覆盖前备份」传 true——那是整库回滚，设置也是现场的一部分。apiKey 始终保留本机值。
+   */
+  restoreSettings?: boolean;
 }
 
 /**
- * 覆盖导入（§6.5）：整库替换 + 恢复视图栈 + 应用文件里的设置（apiKey 永远保留本机值）。
+ * 覆盖导入（§6.5）：整库替换学习数据 + 恢复视图栈；**设置一律不动**（m10449，apiKey 自然也不会被覆盖）。
+ * 只有 restoreSettings:true（恢复覆盖前备份）才按备份还原设置，且 apiKey 仍保留本机值。
  * 备份、清库、写入在同一个 Dexie 事务里：任何一步抛错都会整体回滚，不会留下半覆盖状态。
  */
 /** 写入一份覆盖前备份，并只保留最近 BACKUP_RETAIN_COUNT 份（§6.5）。 */
@@ -337,15 +380,22 @@ function currentWorkspaceBundle(): ExportBundle {
     quizSessions: Object.values(snapshot.quizSessions),
     selfReports: snapshot.selfReports,
     viewStack: useViewStore.getState().stack,
+    // 内部备份要能完整回滚，所以仍带设置（用户导出文件不带，见 zExportBundle.settings 注释）。
     settings: toExportedSettings(currentSettings()),
+    ...(useBookmarkStore.getState().bookmarks.length > 0
+      ? { bookmarks: useBookmarkStore.getState().bookmarks }
+      : {}),
   };
 }
 
 export async function applyOverwrite(bundle: ExportBundle, opts: ApplyOverwriteOptions = {}): Promise<void> {
   const backup = opts.backup ?? true;
   const snapshot = snapshotFromExportBundle(bundle);
-  const localSettings = currentSettings();
-  const nextSettings: Settings = { ...bundle.settings, apiKey: localSettings.apiKey };
+  // 设置默认不动（m10449）：导入别人的数据不该改我的模型/主题/参数。
+  const nextSettings: Settings | null =
+    opts.restoreSettings === true && bundle.settings !== undefined
+      ? { ...bundle.settings, apiKey: currentSettings().apiKey }
+      : null;
 
   await defaultDb.transaction(
     'rw',
@@ -357,6 +407,7 @@ export async function applyOverwrite(bundle: ExportBundle, opts: ApplyOverwriteO
       defaultDb.quizSessions,
       defaultDb.selfReports,
       defaultDb.viewStack,
+      defaultDb.bookmarks,
       defaultDb.settings,
       defaultDb.meta,
       defaultDb.backups,
@@ -370,6 +421,7 @@ export async function applyOverwrite(bundle: ExportBundle, opts: ApplyOverwriteO
       await defaultDb.quizSessions.clear();
       await defaultDb.selfReports.clear();
       await defaultDb.viewStack.clear();
+      await defaultDb.bookmarks.clear();
 
       const nodes = Object.values(snapshot.nodes);
       if (nodes.length > 0) await defaultDb.nodes.bulkPut(nodes);
@@ -382,16 +434,20 @@ export async function applyOverwrite(bundle: ExportBundle, opts: ApplyOverwriteO
       if (sessions.length > 0) await defaultDb.quizSessions.bulkPut(sessions);
       if (snapshot.selfReports.length > 0) await defaultDb.selfReports.bulkAdd(snapshot.selfReports);
       if (bundle.viewStack.length > 0) await defaultDb.viewStack.bulkAdd(bundle.viewStack);
+      const incomingBookmarks = bundle.bookmarks ?? [];
+      if (incomingBookmarks.length > 0) await defaultDb.bookmarks.bulkPut(incomingBookmarks);
 
-      await defaultDb.settings.put({ key: SETTINGS_KEY, value: nextSettings });
+      if (nextSettings !== null) await defaultDb.settings.put({ key: SETTINGS_KEY, value: nextSettings });
       await defaultDb.meta.put({ key: LAST_SAVED_AT_KEY, value: Date.now() });
     },
   );
 
   useCognitionStore.getState().hydrate(snapshot);
   useViewStore.getState().hydrateStack(bundle.viewStack);
-  // 设置：模型/主题等按文件走，apiKey 保留本机（导出文件里没有 key）。
-  useSettingsStore.getState().update(nextSettings);
+  // 覆盖导入 = 整库替换，书签也按文件走（文件里没有就是空清单）
+  useBookmarkStore.getState().hydrate(bundle.bookmarks ?? []);
+  // 设置：默认保持本机现状；仅恢复备份时按备份走，apiKey 永远保留本机值。
+  if (nextSettings !== null) useSettingsStore.getState().update(nextSettings);
 }
 
 /** 列出覆盖前备份（新→旧，最多 BACKUP_RETAIN_COUNT 份），供「后悔药」UI（审计 MINOR-15）。 */
@@ -404,5 +460,5 @@ export async function listBackups(): Promise<BackupRow[]> {
 export async function restoreFromBackup(backupId: string): Promise<void> {
   const row = await defaultDb.backups.get(backupId);
   if (row === undefined) throw new Error('备份不存在或已被清理');
-  await applyOverwrite(row.bundle, { backup: true });
+  await applyOverwrite(row.bundle, { backup: true, restoreSettings: true });
 }

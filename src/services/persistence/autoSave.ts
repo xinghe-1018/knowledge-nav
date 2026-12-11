@@ -13,11 +13,12 @@
  * 也不做冲突解决——冲突只发生在显式导入（mergeEngine）。
  */
 import { cognitionSnapshot, useCognitionStore } from '@/stores/cognitionStore';
+import { useBookmarkStore } from '@/stores/bookmarkStore';
 import { getSettings, useSettingsStore } from '@/stores/settingsStore';
 import { useViewStore } from '@/stores/viewStore';
 import { normalizeViewEntry } from '@/services/viewNavigator';
 import type { Settings, ViewStackEntry } from '@/types';
-import { zSettings } from '@/types/schemas';
+import { zBookmark, zSettings } from '@/types/schemas';
 import { db as defaultDb, readWorkspace, writeWorkspace, type KnowledgeNavDb, type WorkspaceSnapshot } from './db';
 
 export interface AutoSaveOptions {
@@ -78,7 +79,13 @@ let writeQueue: Promise<void> = Promise.resolve();
 async function persistWorkspace(target: KnowledgeNavDb): Promise<void> {
   // getSettings() 是「设置字段 + action 函数」的混合状态；zSettings.parse 只保留声明字段，否则 IndexedDB 克隆失败。
   const settings = zSettings.parse(getSettings());
-  await writeWorkspace(target, cognitionSnapshot(), settings, useViewStore.getState().stack);
+  await writeWorkspace(
+    target,
+    cognitionSnapshot(),
+    settings,
+    useViewStore.getState().stack,
+    useBookmarkStore.getState().bookmarks,
+  );
 }
 
 /** 把一次全量写排进队列；返回本次写入的 Promise（失败可见，队列本身不中断）。 */
@@ -133,6 +140,7 @@ export function startAutoSave(options: AutoSaveOptions = {}): () => void {
   const unsubscribers = [
     useCognitionStore.subscribe(schedule),
     useViewStore.subscribe(schedule),
+    useBookmarkStore.subscribe(schedule),
     useSettingsStore.subscribe(() => {
       writeSettingsMirror();
       schedule();
@@ -162,7 +170,8 @@ function hasWorkspaceContent(workspace: WorkspaceSnapshot): boolean {
     Object.keys(snapshot.batches).length > 0 ||
     Object.keys(snapshot.quizSessions).length > 0 ||
     snapshot.selfReports.length > 0 ||
-    viewStack.length > 0
+    viewStack.length > 0 ||
+    workspace.bookmarks.length > 0
   );
 }
 
@@ -185,6 +194,12 @@ export async function restoreWorkspace(
       .map((entry) => normalizeViewEntry(entry))
       .filter((entry): entry is ViewStackEntry => entry !== null);
     useViewStore.getState().hydrateStack(stack);
+    // 书签（m09891）：坏行直接丢掉，不让一条脏数据把整个启动恢复拖失败
+    const bookmarks = workspace.bookmarks
+      .map((row) => zBookmark.safeParse(row))
+      .filter((result) => result.success)
+      .map((result) => result.data);
+    useBookmarkStore.getState().hydrate(bookmarks);
   }
   if (workspace.settings !== undefined) {
     useSettingsStore.getState().update(workspace.settings);

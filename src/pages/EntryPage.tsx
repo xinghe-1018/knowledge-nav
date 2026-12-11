@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -11,7 +11,10 @@ import { MasteryDot } from '@/components/ui/MasteryDot';
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/StateViews';
 import { useTask } from '@/lib/useTask';
 import { findLastLearningPoint } from '@/services/lastLearningPoint';
-import { PRESET_DIRECTIONS, DEMO_SELF_REPORT } from '@/lib/demo';
+import { DEMO_SELF_REPORT, DIRECTION_BATCH_COUNT, directionBatch } from '@/lib/demo';
+import { entryRefreshShortcut, generateSubDirections } from '@/services/directionEngine';
+import type { SubDirectionBatch } from '@/services/directionEngine';
+import { LlmError } from '@/services/llm';
 import type { IconName } from '@/components/ui/Icon';
 
 /** 方向胶囊图标：按学科给一枚营地路标（未知方向兜底 compass）。 */
@@ -45,24 +48,65 @@ const LOOP = [
   { icon: 'network', label: '个人谱系' },
 ] as const;
 
-/** 第 1 步内：用 T1 方向分解把当前方向细分成子方向（mock 确定性）。 */
-function SubDirections({ direction, depth, onPick }: { direction: string; depth: number; onPick: (label: string) => void }) {
-  // maxDepth 影响 T1 输出（§6.7 护栏），必须进请求与内容键，否则改了设置也不会失效旧缓存
-  const maxDepth = useSettingsStore((s) => s.directionMaxDepth);
-  const { data, loading, error, reload } = useTask(
-    'T1',
-    { direction, depth, maxDepth },
-    'dir-' + direction + '-' + depth + '-m' + maxDepth,
-  );
-  if (loading) return <LoadingState label={'正在细分「' + direction + '」…'} />;
-  if (error) return <ErrorState description={error} onRetry={reload} hint="mock 模式下应始终可用，请重试。" />;
-  if (!data || data.leaf || data.subDirections.length === 0) {
-    return <EmptyState icon="check" title={'「' + direction + '」已到合适粒度'} description="方向细分到此为止（深度上限 / 无更细的真实子方向）。更细的关键词将在内容页 / 知识树中导航；可直接进入下一步。" />;
+/** 第 1 步内：子方向层（T1 + 换一批，OUTLINE-M10 §3.4）。状态由 EntryPage 驱动，这里只管渲染。 */
+function SubDirections({
+  direction, batch, batchIndex, loading, error, seenCount, onPick, onRefresh, onRetry, onBack,
+}: {
+  direction: string;
+  batch: SubDirectionBatch | null;
+  batchIndex: number;
+  loading: boolean;
+  error: string | null;
+  seenCount: number;
+  onPick: (label: string) => void;
+  onRefresh: () => void;
+  onRetry: () => void;
+  onBack: () => void;
+}) {
+  if (error) {
+    return <ErrorState description={error} onRetry={onRetry} hint="mock 模式下应始终可用，请重试；R 键会重跑当前批。" />;
+  }
+  if (batch === null) return <LoadingState label={'正在细分「' + direction + '」…'} />;
+  if (batch.exhausted) {
+    return (
+      <EmptyState
+        icon="signpost"
+        title={'「' + direction + '」的真实子方向已经看遍了'}
+        description={'这个方向总共就 ' + seenCount + ' 个真实分支，已经整批看了个遍。看回上一批不花 token；也可以换个方向，或在下面输入自定义子方向。'}
+        action={<Button size="sm" variant="secondary" icon={<Icon name="arrow-left" size={14} />} onClick={onBack}>看回上一批</Button>}
+      />
+    );
+  }
+  if (batch.output.leaf || batch.output.subDirections.length === 0) {
+    return (
+      <EmptyState
+        icon="check"
+        title={'「' + direction + '」已到合适粒度'}
+        description="方向细分到此为止（深度上限 / 无更细的真实子方向）。更细的关键词将在内容页 / 知识树中导航；可直接进入下一步。"
+        action={batchIndex > 0 ? <Button size="sm" variant="ghost" icon={<Icon name="arrow-left" size={14} />} onClick={onBack}>看回上一批</Button> : undefined}
+      />
+    );
   }
   return (
     <div>
-      <div className="kn-stagger flex flex-wrap gap-2">
-        {data.subDirections.map((s) => (
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-bold text-muted">子方向 · 第 {batchIndex + 1} 批</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Icon name="refresh" size={14} />}
+          loading={loading}
+          onClick={onRefresh}
+          title="整批换（R）· 会重新调用模型，消耗 token"
+        >
+          换一批
+        </Button>
+      </div>
+      {batch.regenerated ? (
+        <p className="mb-2 text-[11px] leading-4 text-muted">与上一批重合太多，已经自动重新问过一次了。</p>
+      ) : null}
+      <div key={batchIndex} className="kn-stagger flex flex-wrap gap-2">
+        {batch.output.subDirections.map((s) => (
           <Chip key={s.canonicalKey} icon={<Icon name="signpost" size={14} />} onClick={() => onPick(s.label)} title={s.summary}>
             {s.label}
           </Chip>
@@ -180,6 +224,8 @@ function WizardSteps({ step, onBack }: { step: 1 | 2; onBack: () => void }) {
   );
 }
 
+const EMPTY_HISTORY: string[][] = [];
+
 export function EntryPage() {
   const navigate = useNavigate();
   const [step, setStep] = useState<1 | 2>(1);
@@ -191,6 +237,110 @@ export function EntryPage() {
   const direction = path.length ? path[path.length - 1] : '';
   const q = encodeURIComponent(direction);
   const pathQ = encodeURIComponent(path.join('/'));
+
+  // ── M10.4 换一批（OUTLINE-M10 §3.3 / §3.4）──
+  // 顶层走 36 个真学科池轮换（零 token）；子方向层走 T1 换批 + H5 同款交集护栏。
+  const maxDepth = useSettingsStore((s) => s.directionMaxDepth);
+  const [topBatch, setTopBatch] = useState(0);
+  // 按层（方向 + 深度）存批号与已看 label：回上层再下钻不会被别的层串味
+  const [subIndex, setSubIndex] = useState<Record<string, number>>({});
+  const [subHistory, setSubHistory] = useState<Record<string, string[][]>>({});
+  const [subBatch, setSubBatch] = useState<SubDirectionBatch | null>(null);
+  const [subLoading, setSubLoading] = useState(false);
+  const [subError, setSubError] = useState<string | null>(null);
+  const [subNonce, setSubNonce] = useState(0);
+
+  const depth = path.length - 1;
+  const levelKey = direction + '|' + depth;
+  const levelIndex = subIndex[levelKey] ?? 0;
+  const levelHistory = subHistory[levelKey] ?? EMPTY_HISTORY;
+
+  const refreshTop = useCallback(() => setTopBatch((n) => n + 1), []);
+
+  const refreshSub = useCallback(() => {
+    // 没有可见批（首批还没回来 / 模型说 leaf）时不换，避免空转再烧一次 token。
+    if (subBatch === null || subBatch.exhausted || subBatch.shownLabels.length === 0) return;
+    const shown = subBatch.shownLabels;
+    setSubBatch(null);
+    setSubHistory((prev) => ({ ...prev, [levelKey]: [...(prev[levelKey] ?? []), shown] }));
+    setSubIndex((prev) => ({ ...prev, [levelKey]: (prev[levelKey] ?? 0) + 1 }));
+  }, [subBatch, levelKey]);
+
+  const goBackBatch = useCallback(() => {
+    setSubBatch(null);
+    setSubHistory((prev) => {
+      const history = prev[levelKey] ?? [];
+      if (history.length === 0) return prev;
+      return { ...prev, [levelKey]: history.slice(0, -1) };
+    });
+    setSubIndex((prev) => ({ ...prev, [levelKey]: Math.max(0, (prev[levelKey] ?? 0) - 1) }));
+  }, [levelKey]);
+
+  const retrySub = useCallback(() => {
+    setSubError(null);
+    setSubNonce((n) => n + 1);
+  }, []);
+
+  // 子方向层取数：方向 / 深度 / 批号变了就重取；首批 exclude 为空且不传 previous，
+  // 与施工前行为完全一致（§3.4.5 第 1 条）。
+  useEffect(() => {
+    if (path.length === 0) {
+      setSubBatch(null);
+      setSubError(null);
+      setSubLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    let alive = true;
+    setSubLoading(true);
+    setSubError(null);
+    generateSubDirections({
+      direction,
+      depth: path.length - 1,
+      maxDepth,
+      refreshIndex: levelIndex,
+      excludeLabels: levelHistory.flat(),
+      previousLabels: levelHistory.length > 0 ? levelHistory[levelHistory.length - 1] : undefined,
+      signal: controller.signal,
+    })
+      .then((next) => {
+        if (alive) setSubBatch(next);
+      })
+      .catch((err: unknown) => {
+        if (!alive) return;
+        if (err instanceof LlmError && err.code === 'aborted') return;
+        setSubError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (alive) setSubLoading(false);
+      });
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [path.length, direction, maxDepth, levelIndex, levelHistory, subNonce]);
+
+  // R 快捷键：子方向层换批（顶层则换顶层批次）。焦点在输入框 / 文本域 / contentEditable 时不触发。
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const typing = target !== null
+        && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+      const action = entryRefreshShortcut({ key: event.key, step, hasDirection: path.length > 0, typing });
+      if (action === 'top') {
+        event.preventDefault();
+        refreshTop();
+        return;
+      }
+      if (action === 'sub' && !subLoading && subBatch !== null && !subBatch.exhausted) {
+        event.preventDefault();
+        refreshSub();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [step, path.length, subLoading, subBatch, refreshTop, refreshSub]);
 
   // 「继续上次学习」取真实工作副本：最近一次打开过的节点。
   // 口径与知识树的「回到上次学习点」共用一份（m07036：findLastLearningPoint），避免两处算出不同的点。
@@ -267,13 +417,40 @@ export function EntryPage() {
           </nav>
 
           {path.length === 0 ? (
-            <div className="kn-stagger flex flex-wrap gap-2">
-              {PRESET_DIRECTIONS.map((d) => (
-                <Chip key={d} icon={<Icon name={directionIcon(d)} size={14} />} onClick={() => pickTop(d)}>{d}</Chip>
-              ))}
+            <div>
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-muted">
+                  全部方向 · 第 {(topBatch % DIRECTION_BATCH_COUNT) + 1} / {DIRECTION_BATCH_COUNT} 批
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Icon name="refresh" size={14} />}
+                  onClick={refreshTop}
+                  title="换一批方向（R）· 从 36 个真学科里轮换，不消耗 token"
+                >
+                  换一批
+                </Button>
+              </div>
+              <div key={topBatch} className="kn-stagger flex flex-wrap gap-2">
+                {directionBatch(topBatch).map((d) => (
+                  <Chip key={d} icon={<Icon name={directionIcon(d)} size={14} />} onClick={() => pickTop(d)}>{d}</Chip>
+                ))}
+              </div>
             </div>
           ) : (
-            <SubDirections direction={direction} depth={path.length - 1} onPick={pickSub} />
+            <SubDirections
+              direction={direction}
+              batch={subBatch}
+              batchIndex={levelIndex}
+              loading={subLoading}
+              error={subError}
+              seenCount={levelHistory.flat().length}
+              onPick={pickSub}
+              onRefresh={refreshSub}
+              onRetry={retrySub}
+              onBack={goBackBatch}
+            />
           )}
 
           {pending ? (

@@ -536,7 +536,7 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
     await page.getByLabel('厂商预设（OpenAI 兼容）').selectOption('openai');
     await expect(list).toHaveCount(0);
   });
-  test('导出得到校验过的 JSON（文件名规范、不含 apiKey），再导入可合并', async ({ page }) => {
+  test('导出得到校验过的 JSON（文件名规范、只含学习数据：无设置无 apiKey），再导入可合并', async ({ page }) => {
     // 本机 headless 环境下 chromium 会把任何 blob 下载标成 canceled（合成下载也一样），
     // saveAs 因此不可用；这里仍走真实的「点导出 → <a download>」链路，只是把 Blob 文本读出来自己落盘。
     await page.addInitScript(() => {
@@ -566,6 +566,9 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
       .not.toBeNull();
     const raw = await page.evaluate(() => (window as unknown as { __exportBlobText?: string | null }).__exportBlobText ?? '');
     expect(raw.includes('"apiKey"')).toBe(false);
+    // m10449：导出只装学习数据，设置（模型/主题/参数）一律不进文件
+    expect(raw.includes('"settings"')).toBe(false);
+    expect(raw.includes('"selfReports"')).toBe(true);
     const bundle = JSON.parse(raw) as { checksum?: string; schemaVersion?: number; nodes?: unknown[] };
     expect(bundle.schemaVersion).toBe(1);
     expect(String(bundle.checksum)).toHaveLength(64);
@@ -577,6 +580,7 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
     await page.getByLabel('选择导入文件').setInputFiles(filePath);
     await expect(page.getByRole('dialog', { name: '导入确认' })).toBeVisible();
     await expect(page.getByText(/校验通过（schema \/ 版本 \/ checksum）/)).toBeVisible();
+    await expect(page.getByText(/不改你的设置（模型、主题、参数都保持本机现状）/)).toBeVisible();
     await page.getByRole('button', { name: '合并导入' }).click();
     await expect(page.getByText(/已合并：新增/)).toBeVisible();
   });
@@ -698,8 +702,9 @@ test.describe('知识树手动合并（§6.6）', () => {
     await page.getByRole('link', { name: '知识树' }).click();
     await expect(page).toHaveURL(/\/tree$/);
     await expect(page.locator('.react-flow__node').first()).toBeVisible();
-    // 只数「概念节点」：术语节点也会挂在树里（m04634），合并时可能跟着正文一起消失
-    const conceptNodes = page.locator('.react-flow__node [data-tier]');
+    // 只数「真实概念节点」：pending 幽灵点也带 data-tier（m06477），但它们是候选投影，
+    // 合并会连带改变它们的条数（子节点自己的候选批被并进父批），不能用来核对节点数。
+    const conceptNodes = page.locator('.react-flow__node [data-tier]:not([data-pending])');
     const before = await conceptNodes.count();
     expect(before).toBeGreaterThanOrEqual(2);
 
@@ -1565,5 +1570,388 @@ test.describe('面包屑跳转不被旧栈项类型打断（m07333）', () => {
     await expect(page.getByRole('heading', { level: 1, name: '机器学习' })).toBeVisible({ timeout: 15000 });
     // 归一化后该站是普通知识点，不再是「再压一个同内容栈项」——面包屑上不该再出现可点的重复项
     await expect(crumbs.getByRole('button')).toHaveCount(0);
+  });
+});
+
+test.describe('书签：想学清单与回到收藏处（m09891）', () => {
+  /** 走到第一个知识点页（有正文与候选）。 */
+  async function openFirstNode(page: Page): Promise<void> {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await expect(page.getByText('继续探索')).toBeVisible();
+  }
+
+  async function candidateLabels(page: Page): Promise<string[]> {
+    const texts = await page.locator('aside .truncate.text-sm.font-medium').allInnerTexts();
+    return texts.map((text) => text.trim());
+  }
+
+  function candidateButtons(page: Page) {
+    return page.locator('aside button').filter({ has: page.locator('span.h-6') });
+  }
+
+  async function openBookmarks(page: Page): Promise<void> {
+    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: /书签/ }).click();
+    await expect(page).toHaveURL(/\/bookmarks$/);
+    await expect(page.getByRole('heading', { level: 1, name: '书签' })).toBeVisible();
+  }
+
+  test('一次收藏多个候选、只进其中一个：学完的自动标已学，剩下的还在清单里', async ({ page }) => {
+    await openFirstNode(page);
+    const labels = await candidateLabels(page);
+    expect(labels.length).toBeGreaterThanOrEqual(3);
+
+    for (const label of labels.slice(0, 3)) {
+      await page.getByRole('button', { name: '把候选收进书签：' + label }).click();
+    }
+    await expect(page.getByLabel('待学书签 3 条')).toBeVisible();
+
+    // 只进第一个（用户原话：突然出现多个想学的，只能进入其中一个）
+    await candidateButtons(page).first().click();
+    await expect(page.locator('main h1').first()).toContainText(labels[0]!);
+
+    await openBookmarks(page);
+    // 默认只列待学：刚学完那条自动归到「已学」，剩下两条还在原地等着
+    await expect(page.locator('[data-bookmark]')).toHaveCount(2);
+    await expect(page.locator('[data-status="pending"]')).toHaveCount(2);
+    await expect(page.getByText('待学 2', { exact: true })).toBeVisible();
+    await expect(page.getByText('已学 1', { exact: true })).toBeVisible();
+    await page.getByRole('group', { name: '按状态筛选书签' }).getByRole('button', { name: /全部/ }).click();
+    await expect(page.locator('[data-bookmark]')).toHaveCount(3);
+    await expect(page.locator('[data-status="done"]')).toHaveCount(1);
+    await expect(page.locator('[data-bookmark="' + labels[0] + '"]')).toHaveAttribute('data-status', 'done');
+  });
+
+  test('回到收藏处：回到当时那一页，剩下的候选还在原地，另一条书签仍待学', async ({ page }) => {
+    await openFirstNode(page);
+    const parentTitle = (await page.locator('main h1').first().innerText()).trim();
+    const labels = await candidateLabels(page);
+    expect(labels.length).toBeGreaterThanOrEqual(3);
+
+    for (const label of labels.slice(1, 3)) {
+      await page.getByRole('button', { name: '把候选收进书签：' + label }).click();
+    }
+    await candidateButtons(page).first().click();
+    await expect(page.locator('main h1').first()).toContainText(labels[0]!);
+
+    await openBookmarks(page);
+    await page.getByRole('button', { name: '回到收藏 ' + labels[1] + ' 时那一页' }).click();
+    await expect(page).toHaveURL(/\/node\//);
+    await expect(page.locator('main h1').first()).toContainText(parentTitle);
+    await expect(page.getByText('继续探索')).toBeVisible();
+    // 同一批候选原地还在（不是重新生成的一批）
+    expect(await candidateLabels(page)).toEqual(labels);
+
+    await openBookmarks(page);
+    await expect(page.locator('[data-status="pending"]')).toHaveCount(2);
+  });
+
+  test('从书签直接开始学：这时才建节点，并挂到收藏时那一页下面（不留孤根）', async ({ page }) => {
+    await openFirstNode(page);
+    const labels = await candidateLabels(page);
+    await page.getByRole('button', { name: '把候选收进书签：' + labels[1]! }).click();
+    await openBookmarks(page);
+    await page.getByRole('button', { name: '开始学 ' + labels[1] }).click();
+    await expect(page).toHaveURL(/\/node\//);
+    await expect(page.locator('main h1').first()).toContainText(labels[1]!);
+    await expect(page.getByRole('button', { name: '回退' })).toBeVisible();
+    // 回退应回到收藏时那一页，而不是入口
+    await page.getByRole('button', { name: '回退' }).click();
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+  });
+
+  test('快捷键：Shift+1 收藏候选、B 收藏当前知识点', async ({ page }) => {
+    await openFirstNode(page);
+    const labels = await candidateLabels(page);
+    await page.locator('main h1').first().click();
+    await page.keyboard.press('Shift+Digit1');
+    await expect(page.getByLabel('待学书签 1 条')).toBeVisible();
+    await expect(page.getByRole('button', { name: '取消收藏候选 ' + labels[0] })).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('b');
+    await expect(page.getByLabel('待学书签 2 条')).toBeVisible();
+    await expect(page.getByRole('button', { name: '取消收藏当前知识点' })).toBeVisible();
+    // 再按一次取消，计数回落
+    await page.keyboard.press('b');
+    await expect(page.getByLabel('待学书签 1 条')).toBeVisible();
+  });
+
+  test('正文关键词胶囊上的书签按钮：收藏但不跳转（URL 不变）', async ({ page }) => {
+    await openFirstNode(page);
+    const kwBookmark = page.locator('button[aria-label^="把「"]').first();
+    await expect(kwBookmark).toBeVisible();
+    const url = page.url();
+    await kwBookmark.click();
+    expect(page.url()).toBe(url);
+    await expect(page.getByLabel('待学书签 1 条')).toBeVisible();
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+    // 左半边仍然是「进去学」，两个动作互不干扰
+    await page.locator('main').getByRole('button', { name: '数据库', exact: true }).click();
+    await expect(page.locator('main h1').first()).toContainText('数据库');
+  });
+
+  test('刷新后书签仍在（write-through 持久化）', async ({ page }) => {
+    await openFirstNode(page);
+    const labels = await candidateLabels(page);
+    for (const label of labels.slice(0, 2)) {
+      await page.getByRole('button', { name: '把候选收进书签：' + label }).click();
+    }
+    await expect(page.getByLabel('待学书签 2 条')).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel('待学书签 2 条')).toBeVisible();
+    await openBookmarks(page);
+    await expect(page.locator('[data-bookmark]')).toHaveCount(2);
+    await expect(page.locator('[data-status="pending"]')).toHaveCount(2);
+  });
+
+  test('H4：收藏不建节点、不烧 token——知识树节点数前后一致', async ({ page }) => {
+    await openFirstNode(page);
+    const nodeUrl = page.url();
+    await page.goto('/tree');
+    const beforeCount = await page.locator('.react-flow__node').count();
+    await page.goto(nodeUrl);
+    await expect(page.getByText('继续探索')).toBeVisible();
+    const labels = await candidateLabels(page);
+    for (const label of labels.slice(0, 3)) {
+      await page.getByRole('button', { name: '把候选收进书签：' + label }).click();
+    }
+    await expect(page.getByLabel('待学书签 3 条')).toBeVisible();
+    await page.goto('/tree');
+    expect(await page.locator('.react-flow__node').count()).toBe(beforeCount);
+  });
+
+  test('移除书签可撤销；空态教用户怎么收藏', async ({ page }) => {
+    await page.goto('/bookmarks');
+    await expect(page.getByText('书签还是空的')).toBeVisible();
+    await expect(page.getByText(/Shift\+1/).first()).toBeVisible();
+
+    await openFirstNode(page);
+    const labels = await candidateLabels(page);
+    await page.getByRole('button', { name: '把候选收进书签：' + labels[0]! }).click();
+    await openBookmarks(page);
+    await page.getByRole('button', { name: '移除书签 ' + labels[0] }).click();
+    await expect(page.locator('[data-bookmark]')).toHaveCount(0);
+    await page.getByRole('button', { name: '撤销' }).click();
+    await expect(page.locator('[data-bookmark]')).toHaveCount(1);
+  });
+
+  test('按收藏位置分组：组头能一次回到那一页', async ({ page }) => {
+    await openFirstNode(page);
+    const labels = await candidateLabels(page);
+    for (const label of labels.slice(0, 2)) {
+      await page.getByRole('button', { name: '把候选收进书签：' + label }).click();
+    }
+    await openBookmarks(page);
+    await expect(page.getByText('收藏于 计算机').first()).toBeVisible();
+    await page.getByRole('button', { name: '回到 计算机 这一页' }).click();
+    await expect(page).toHaveURL(/\/node\//);
+    await expect(page.locator('main h1').first()).toContainText('计算机');
+    expect(await candidateLabels(page)).toEqual(labels);
+  });
+});
+
+
+test.describe('知识树悬停高亮（m10313）', () => {
+  /** 4 个概念、3 条 parent 边：悬停中间层能同时看到上游与下游邻居。 */
+  async function seedHoverTree(page: Page): Promise<void> {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const base = { aliases: [], provenance: prov };
+      const nodes = [
+        { ...base, id: 'hov-cs', canonicalKey: '计算机', label: '计算机', kind: 'direction', granularity: 0, parentIds: [] },
+        { ...base, id: 'hov-ai', canonicalKey: '人工智能', label: '人工智能', kind: 'keyword', granularity: 1, parentIds: ['hov-cs'], difficulty: 2 },
+        { ...base, id: 'hov-rl', canonicalKey: '强化学习', label: '强化学习', kind: 'keyword', granularity: 2, parentIds: ['hov-ai'], difficulty: 4 },
+        { ...base, id: 'hov-attn', canonicalKey: '注意力机制', label: '注意力机制', kind: 'keyword', granularity: 2, parentIds: ['hov-ai'], difficulty: 5 },
+      ];
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('nodes', 'readwrite');
+        for (const node of nodes) tx.objectStore('nodes').put(node);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+  }
+
+  /** 每条边当前的 stroke-width（逐边比较，不假设绝对值）。 */
+  const edgeWidths = (page: Page) =>
+    page.locator('.react-flow__edge path.react-flow__edge-path').evaluateAll((els) =>
+      els.map((el) => Number.parseFloat(getComputedStyle(el).strokeWidth) || 0),
+    );
+
+  test('悬停节点：焦点环出现、邻域外淡出、相关边加粗（悬停看与全部显示都要生效）', async ({ page }) => {
+    await seedHoverTree(page);
+    await page.goto('/tree');
+    const concepts = page.locator('.react-flow__node').filter({ has: page.locator('[data-tier]') });
+    await expect.poll(async () => await concepts.count(), { timeout: 15000 }).toBe(4);
+
+    const node = page.locator('.react-flow__node', { hasText: '强化学习' }).first();
+    await expect(node).toBeVisible();
+
+    // 悬停看（默认）：悬停前没有任何高亮，悬停后焦点环只有 1 个
+    await expect(page.locator('.kn-tree-hover')).toHaveCount(0);
+    const beforeWidths = await edgeWidths(page);
+    await node.hover();
+    await expect(page.locator('.kn-tree-hover')).toHaveCount(1);
+    const afterWidths = await edgeWidths(page);
+    expect(afterWidths.reduce((a, b) => a + b, 0)).toBeGreaterThan(beforeWidths.reduce((a, b) => a + b, 0));
+
+    // 邻域外淡出：dim 落在节点内层（opacity-30），不是 React Flow 的 wrapper
+    const dimFlags = await concepts.evaluateAll((els) =>
+      els.map((el) => el.querySelector('[class*="opacity-30"]') !== null),
+    );
+    expect(dimFlags.some(Boolean)).toBe(true);
+    expect(dimFlags.some((dim) => !dim)).toBe(true);
+    await expect(node.locator('[class*="opacity-30"]')).toHaveCount(0);
+
+    // 全部显示（用户报的「某个条件下」）：线都在，悬停仍要能加粗这一簇
+    await page.getByRole('button', { name: '全部显示', exact: true }).click();
+    await page.mouse.move(10, 10);
+    await expect(page.locator('.kn-tree-hover')).toHaveCount(0);
+    const allBefore = await edgeWidths(page);
+    await node.hover();
+    await expect(page.locator('.kn-tree-hover')).toHaveCount(1);
+    const allAfter = await edgeWidths(page);
+    expect(allAfter.reduce((a, b) => a + b, 0)).toBeGreaterThan(allBefore.reduce((a, b) => a + b, 0));
+  });
+
+  test('悬停难度标尺不淡出整张图（m10313 的过滤条件）', async ({ page }) => {
+    await seedHoverTree(page);
+    await page.goto('/tree');
+    await expect.poll(async () => await page.locator('.react-flow__node').filter({ has: page.locator('[data-tier]') }).count(), { timeout: 15000 }).toBe(4);
+    await page.getByRole('button', { name: '由易到难' }).click();
+    const band = page.locator('.react-flow__node').filter({ has: page.locator('[data-band]') }).first();
+    await expect(band).toBeVisible({ timeout: 15000 });
+    await band.hover();
+    // 标尺只是刻度：悬停它不该给任何概念节点打 dim（dim 落在内层 opacity-30/opacity-25）
+    const dimmed = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.react-flow__node')).filter(
+        (el) => el.querySelector('[class*="opacity-30"], [class*="opacity-25"]') !== null,
+      ).length,
+    );
+    expect(dimmed).toBe(0);
+  });
+});
+
+test.describe('暗色主题与卡片硬投影（m10350）', () => {
+  test('主题名对得上像素；暗色下卡片硬投影不再是亮色纸边', async ({ page }) => {
+    await page.goto('/settings');
+    const themeSelect = page.locator('#theme');
+    await expect(themeSelect.locator('option[value="light"]')).toHaveText(/暖纸/);
+    await expect(themeSelect.locator('option[value="dark"]')).toHaveText(/夜营/);
+
+    // 亮色：硬投影是米黄纸边（#e2d7bd）
+    const lightShadow = await page.locator('.shadow-card').first().evaluate((el) => getComputedStyle(el).boxShadow);
+    expect(lightShadow).toContain('rgb(226, 215, 189)');
+
+    await themeSelect.selectOption('dark');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    const darkShadow = await page.locator('.shadow-card').first().evaluate((el) => getComputedStyle(el).boxShadow);
+    expect(darkShadow).toContain('rgb(16, 21, 12)');
+    expect(darkShadow).not.toContain('rgb(226, 215, 189)');
+
+    // 暗色下卡片描边也不能是亮色的浅边（白边问题的另一半）
+    const darkBorder = await page.locator('.shadow-card').first().evaluate((el) => getComputedStyle(el).borderColor);
+    expect(darkBorder).not.toBe('rgb(226, 215, 189)');
+  });
+});
+
+
+test.describe('入口换一批（M10.4）', () => {
+  test('顶层：36 学科池每批 12 个，换一批整批全换、轮完回第 1 批（零 token）', async ({ page }) => {
+    await page.goto('/entry');
+    const label = page.getByText(/全部方向 · 第 \d \/ 3 批/);
+    const chips = page.locator('main div.kn-stagger').first().getByRole('button');
+
+    await expect(label).toHaveText('全部方向 · 第 1 / 3 批');
+    await expect(chips).toHaveCount(12);
+    const first = (await chips.allInnerTexts()).map((text) => text.trim());
+    expect(first).toContain('计算机');
+
+    // 换一批：第 2 批，与第 1 批交集 0
+    await page.getByRole('button', { name: '换一批', exact: true }).click();
+    await expect(label).toHaveText('全部方向 · 第 2 / 3 批');
+    const second = (await chips.allInnerTexts()).map((text) => text.trim());
+    expect(second).toHaveLength(12);
+    expect(second.filter((text) => first.includes(text))).toEqual([]);
+    expect(second).toContain('天文学');
+
+    // 第 3 批，再换一次回到第 1 批（36 个方向的池子正好 3 批）
+    await page.getByRole('button', { name: '换一批', exact: true }).click();
+    await expect(label).toHaveText('全部方向 · 第 3 / 3 批');
+    const third = (await chips.allInnerTexts()).map((text) => text.trim());
+    expect(third.filter((text) => second.includes(text))).toEqual([]);
+    await page.getByRole('button', { name: '换一批', exact: true }).click();
+    await expect(label).toHaveText('全部方向 · 第 1 / 3 批');
+    expect((await chips.allInnerTexts()).map((text) => text.trim())).toEqual(first);
+  });
+
+  test('R 键：顶层按 R 免费换批；子方向层按 R 整批换（与上一批交集 0），输入框里打 r 不换批', async ({ page }) => {
+    await page.goto('/entry');
+    const label = page.getByText(/全部方向 · 第 \d \/ 3 批/);
+    await expect(label).toHaveText('全部方向 · 第 1 / 3 批');
+
+    // 顶层 R：零 token 轮换（36 个方向 3 批，轮一圈回到第 1 批）
+    await page.keyboard.press('r');
+    await expect(label).toHaveText('全部方向 · 第 2 / 3 批');
+    await page.keyboard.press('r');
+    await expect(label).toHaveText('全部方向 · 第 3 / 3 批');
+    await page.keyboard.press('r');
+    await expect(label).toHaveText('全部方向 · 第 1 / 3 批');
+
+    // 进子方向层：点计算机 → 详情门确认
+    await page.getByRole('button', { name: '计算机', exact: true }).click();
+    await page.getByRole('button', { name: '确认选这个方向' }).click();
+    const subLabel = page.getByText(/子方向 · 第 \d 批/);
+    const subChips = page.locator('main div.kn-stagger').first().getByRole('button');
+    await expect(subLabel).toHaveText('子方向 · 第 1 批');
+    await expect(subChips).toHaveCount(8);
+    const first = (await subChips.allInnerTexts()).map((text) => text.trim());
+
+    // 子方向 R：整批换，新批与上一批交集 0
+    await page.keyboard.press('r');
+    await expect(subLabel).toHaveText('子方向 · 第 2 批');
+    await expect(subChips).toHaveCount(8);
+    const second = (await subChips.allInnerTexts()).map((text) => text.trim());
+    expect(second.filter((text) => first.includes(text))).toEqual([]);
+
+    // 焦点在自定义方向输入框时打 r：只输入字符，不换批
+    const input = page.getByPlaceholder(/自定义子方向/);
+    await input.click();
+    await input.type('r');
+    await expect(input).toHaveValue('r');
+    await expect(subLabel).toHaveText('子方向 · 第 2 批');
+  });
+
+  test('子方向看遍：mock 诚实给 leaf「已到合适粒度」，可看回上一批（不花 token）', async ({ page }) => {
+    await page.goto('/entry');
+    await page.getByRole('button', { name: '计算机', exact: true }).click();
+    await page.getByRole('button', { name: '确认选这个方向' }).click();
+    const subLabel = page.getByText(/子方向 · 第 \d 批/);
+    const subChips = page.locator('main div.kn-stagger').first().getByRole('button');
+    await expect(subLabel).toHaveText('子方向 · 第 1 批');
+    const first = (await subChips.allInnerTexts()).map((text) => text.trim());
+
+    await page.getByRole('button', { name: '换一批', exact: true }).click();
+    await expect(subLabel).toHaveText('子方向 · 第 2 批');
+    const second = (await subChips.allInnerTexts()).map((text) => text.trim());
+    expect(second).toHaveLength(8);
+
+    // mock 的子方向表每方向 16 个：第 3 批已无未看过的真实分支 → 诚实 leaf
+    await page.getByRole('button', { name: '换一批', exact: true }).click();
+    await expect(page.getByText('「计算机」已到合适粒度')).toBeVisible();
+    await expect(page.getByRole('button', { name: '看回上一批' })).toBeVisible();
+
+    // 看回上一批：回到第 2 批那 8 个（命中缓存，免费）
+    await page.getByRole('button', { name: '看回上一批' }).click();
+    await expect(subLabel).toHaveText('子方向 · 第 2 批');
+    expect((await subChips.allInnerTexts()).map((text) => text.trim())).toEqual(second);
+    expect(first).not.toEqual([]);
   });
 });

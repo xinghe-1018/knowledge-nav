@@ -8,6 +8,7 @@ dist-ssr/
 coverage/
 playwright-report/
 test-results/
+.tmp-pw.config.mjs
 .npm-cache/
 *.tsbuildinfo
 .DS_Store
@@ -25,6 +26,9 @@ public/local-config.json
 
 # 内部施工文档：只在本地保留，不随仓库公开
 OUTLINE.md
+OUTLINE-NEXT.md
+OUTLINE-M10.md
+OUTLINE-M11.md
 AGENTS.md
 docs/PROGRESS.md
 docs/source-conversation.md

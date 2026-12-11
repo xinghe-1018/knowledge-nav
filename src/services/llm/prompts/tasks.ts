@@ -61,6 +61,8 @@ const T1_SYSTEM = [
   '5) canonicalKey 规则：中文原字保留、英文小写、去空格与标点（等价 canonicalKeyOf(label)）；每个 child 的 canonicalKey 不得等于父方向 direction 的 canonicalKey，兄弟之间也不得重复。',
   '6) 没有真实子方向就 leaf=true，不要为了凑 6 个编造。',
   '7) 只输出 JSON：{subDirections:[{label,canonicalKey,summary,granularity:1}], leaf}，不输出解释、不要 Markdown 代码块。',
+  '8) 输入 excludeLabels 非空时：这些子方向用户已经看过，本批必须全部避开（含同义改名、换词序、加后缀的变体），给出另外一批真实分支。',
+  '9) 避开排除清单后若凑不满 6 个真实分支，就 leaf=true 返回空数组，绝不编造、绝不把已看过的改个名字交差。',
 ].join('\n');
 
 const t1Spec: TaskPromptSpec = {
@@ -79,6 +81,18 @@ const t1Spec: TaskPromptSpec = {
       depth >= maxDepth
         ? '本层不允许再细分，也不要用通用后缀凑数。'
         : '若该方向在真实学科体系中确实没有更细的分支，也允许 leaf=true（subDirections=[]），不要为了凑数量编造。';
+    // M10.4 换一批：排除清单非空时追加排除段与第 4 条确认项（首批不出现，prompt 与旧版一致）。
+    const excludeLabels = readStringArray(data.excludeLabels);
+    const refreshIndex = readNumber(data.refreshIndex) ?? 0;
+    const isRefresh = excludeLabels.length > 0;
+    const excludeBlock = isRefresh
+      ? [
+          '',
+          '已看过的子方向（必须全部避开，共 ' + excludeLabels.length + ' 个）：',
+          ...excludeLabels.map((label) => '- ' + label),
+          '这是第 ' + (refreshIndex + 1) + ' 批：请给出与上面完全不同的一批真实学科分支。',
+        ]
+      : [];
 
     return [
       '任务：为方向「' + direction + '」生成下一层子方向。',
@@ -90,11 +104,13 @@ const t1Spec: TaskPromptSpec = {
       '深度判定：',
       depthLine,
       leafLine,
+      ...excludeBlock,
       '',
       '再确认三条：',
       '1) 每个子方向必须是真实学科分支，不是对同一方向的视角；',
       '2) 不得用「父 label + 基础/核心理论/方法与技术/应用领域」这类通用后缀拼造子方向；',
       '3) 每个 child 的 canonicalKey 不得等于父方向「' + direction + '」的 canonicalKey，兄弟之间也不得重复。',
+      ...(isRefresh ? ['4) 不得返回排除清单里的任何子方向，也不得用改名/加后缀的方式绕过。'] : []),
       '',
       '只输出 JSON：{"subDirections":[{"label","canonicalKey","summary","granularity":1}],"leaf":false|true}。',
     ].join('\n');

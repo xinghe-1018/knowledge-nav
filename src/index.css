@@ -2,7 +2,8 @@
 
 /*
  * 设计系统 tokens —— OUTLINE §3.2 固定基调 + §9.6 状态色。
- * 风格：晨雾玻璃（2026-12-08 晚用户五选一选定 E）：青→天蓝→沙色晨雾渐变底 + 磨砂玻璃卡片。
+ * 风格：cozy 营地手账（G3 视觉 + 动效包 A）：暖纸底 + 点阵格纹 + 2px 墨边贴纸与硬投影。
+ * 注意「墨」是橄榄绿（#33402e）不是纯黑，纸是米黄（#f6efdf）不是纯白——主题名因此叫「暖纸 / 夜营」。
  * 语义多色角色不变：天蓝=概念/导航、青=下钻/行动、琥珀=误区/提醒、玫红=延伸思考、绿=掌握/下一步；
  * 胶囊 rounded-full 用于标签/术语/关键词/编号/按钮；仍禁 AI 紫渐变与路由动画。
  */
@@ -49,8 +50,15 @@
   --radius-lg: 18px;
   --radius-xl: 22px;
 
-  --shadow-card: 0 4px 0 #e2d7bd;
-  --shadow-pop: 0 6px 0 #e2d7bd;
+  /* 硬投影的颜色必须走「会随主题翻转的 color token」。Tailwind v4 把 @theme 里的 --shadow-*
+     值**原样内联**进工具类：构建产物是 .shadow-card{--tw-shadow:0 4px 0 var(--tw-shadow-color,#e2d7bd)}，
+     它根本不读 var(--shadow-card)。所以在 [data-theme='dark'] 里覆盖 --shadow-card 是死代码——
+     暗色下每张卡底下仍拖着一条浅奶油边（用户 m10350「切换成墨黑主题的时候会有白色的边」，
+     实测暗色下 .shadow-card 的 computed box-shadow = rgb(226,215,189) = 亮色主题的 #e2d7bd）。
+     改成引用 --color-shadow：内联进工具类的是 var(--color-shadow)，运行时才求值，主题一切就跟着翻。 */
+  --color-shadow: #e2d7bd;
+  --shadow-card: 0 4px 0 var(--color-shadow);
+  --shadow-pop: 0 6px 0 var(--color-shadow);
 
   --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
 
@@ -118,6 +126,15 @@
   .kn-tree-flash {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 55%, transparent);
     animation: kn-tree-flash-ring 900ms var(--ease-out) 3;
+  }
+  /**
+   * 悬停强调环（m10313）：被悬停的点自己也要亮一下。
+   * 「由易到难」排序下幽灵点不上图，一个只有幽灵子节点的概念可能一条边都没有，
+   * 光靠「别的点淡出」用户看不出任何反馈；这圈环保证任何排序、任何连线开关下都有回应。
+   * 与 .kn-tree-flash 同一套视觉语言（2px accent 环），不动 transform / 尺寸，不干扰布局与连线端点。
+   */
+  .kn-tree-hover {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 55%, transparent);
   }
   @media (prefers-reduced-motion: reduce) {
     .kn-tree-flash { animation: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 45%, transparent); }
@@ -256,7 +273,7 @@
 }
 
 /*
- * 暗色主题（设置 → 主题 = 墨黑）。
+ * 暗色主题（设置 → 主题 = 夜营）。
  * 组件全部用 token 类（bg-paper / text-ink / border-line…），所以只覆盖 CSS 变量就能整站换色，
  * 不写第二套组件样式，避免两套皮走形。React Flow 的控件、点阵、缩略图同样吃这套 token。
  */
@@ -292,8 +309,8 @@
   --color-rose-soft: rgba(201, 123, 95, 0.14);
   --color-rose-line: #c97b5f;
   --color-wood: #b08050;
-  --shadow-card: 0 4px 0 #10150c;
-  --shadow-pop: 0 6px 0 #10150c;
+  /* 硬投影比纸底更暗，卡片像「压进纸里」。别在这里覆盖 --shadow-card/--shadow-pop（见 @theme 里的注释） */
+  --color-shadow: #10150c;
 }
 [data-theme='dark'] body {
   background-image: radial-gradient(rgba(236, 229, 211, 0.07) 1.2px, transparent 1.2px);

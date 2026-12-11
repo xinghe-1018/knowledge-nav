@@ -76,6 +76,15 @@ const AUTO_TERM_CLASS =
   'cursor-help rounded-sm text-ink underline decoration-accent/60 decoration-dotted decoration-2 underline-offset-4 hover:bg-accent-soft/60 hover:decoration-accent';
 const KW_CLASS =
   'capsule kn-capsule sweep-teal inline-flex items-center gap-1 rounded-full border-2 border-ink/70 px-2.5 py-1 align-middle text-[13px] font-bold leading-none text-white hover:bg-teal/90';
+/**
+ * 关键词胶囊拆成两半（m09891）：左半「进去学」、右半「先收藏」。
+ * 不能在一个 button 里再套 button（非法 HTML，读屏/键盘只认得到一个动作），
+ * 所以用 span 包住两个真按钮，光学对齐的 .kn-capsule 移到外层，避免上下各补偿一次。
+ */
+const KW_LEFT_CLASS =
+  'capsule sweep-teal inline-flex items-center gap-1 rounded-l-full rounded-r-none border-2 border-r-0 border-ink/70 px-2.5 py-1 text-[13px] font-bold leading-none text-white hover:bg-teal/90';
+const KW_BOOKMARK_CLASS =
+  'capsule inline-flex items-center rounded-l-none rounded-r-full border-2 border-l-2 border-ink/70 border-l-white/30 bg-teal px-1.5 py-1 leading-none text-white hover:bg-teal/80';
 
 export interface MarkdownViewProps {
   content: string;
@@ -86,15 +95,22 @@ export interface MarkdownViewProps {
    * 不传时退回按 canonicalKey 直接拼 /node/:key（NodePage 会按 canonicalKey 兜底解析）。
    */
   onKwClick?: (canonicalKey: string, displayText?: string) => void;
+  /**
+   * 关键词胶囊右半边「加入书签」（m09891）。不传时胶囊保持原样（只有下钻一个动作）。
+   * 注意：这里不做「已收藏」按下态 —— markdown 子树按 content  memo，
+   * 让书签状态参与重渲染会把整篇正文的入场动效重放一遍（见下方 handlers ref 注释）。
+   * 收藏结果由页面顶部的回执条告知。
+   */
+  onKwBookmark?: (canonicalKey: string, displayText?: string) => void;
   className?: string;
 }
 
-export function MarkdownView({ content, onTermClick, onKwClick, className }: MarkdownViewProps) {
+export function MarkdownView({ content, onTermClick, onKwClick, onKwBookmark, className }: MarkdownViewProps) {
   const navigate = useNavigate();
   // 回调放 ref：React 每次渲染都新建箭头函数，若直接进 useMemo 依赖会让 components 每次都变，
   // 进而导致整棵 markdown 子树重建（滚动时父组件因写滚动位置重渲染 → 动效重放/闪烁，2026-12-08 用户实测）
-  const handlers = useRef({ onTermClick, onKwClick });
-  handlers.current = { onTermClick, onKwClick };
+  const handlers = useRef({ onTermClick, onKwClick, onKwBookmark });
+  handlers.current = { onTermClick, onKwClick, onKwBookmark };
 
   const components = useMemo<Components>(() => ({
     h1: ({ children }) => <h1 className="mt-2 mb-3 text-xl font-semibold text-ink">{children}</h1>,
@@ -203,18 +219,35 @@ export function MarkdownView({ content, onTermClick, onKwClick, className }: Mar
         const displayText = Array.isArray(children)
           ? children.map((c) => (typeof c === 'string' ? c : '')).join('')
           : typeof children === 'string' ? children : undefined;
+        const drill = () => {
+          if (handlers.current.onKwClick) handlers.current.onKwClick(key, displayText);
+          else navigate('/node/' + encodeURIComponent(key));
+        };
+        const onBookmark = handlers.current.onKwBookmark;
+        if (onBookmark === undefined) {
+          return (
+            <button type="button" className={KW_CLASS} onClick={drill}>
+              {children}
+              <Icon name="chevron-right" size={12} className="opacity-60" />
+            </button>
+          );
+        }
         return (
-          <button
-            type="button"
-            className={KW_CLASS}
-            onClick={() => {
-              if (handlers.current.onKwClick) handlers.current.onKwClick(key, displayText);
-              else navigate('/node/' + encodeURIComponent(key));
-            }}
-          >
-            {children}
-            <Icon name="chevron-right" size={12} className="opacity-60" />
-          </button>
+          <span className="kn-capsule inline-flex items-center align-middle">
+            <button type="button" className={KW_LEFT_CLASS} onClick={drill} title="进去学这个关键词">
+              {children}
+              <Icon name="chevron-right" size={12} className="opacity-60" />
+            </button>
+            <button
+              type="button"
+              className={KW_BOOKMARK_CLASS}
+              onClick={() => onBookmark(key, displayText)}
+              aria-label={'把「' + (displayText ?? key) + '」加入书签'}
+              title="先存起来，稍后再学（不建节点、不烧 token）；再点一次取消收藏"
+            >
+              <Icon name="bookmark-plus" size={12} />
+            </button>
+          </span>
         );
       }
       return (

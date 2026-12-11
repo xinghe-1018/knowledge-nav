@@ -70,6 +70,9 @@ type ConceptData = {
   overlapBadge?: string;
   hit?: boolean;
   dim?: boolean;
+  /** 鼠标正停在它上面：给一圈强调环。难度排序下幽灵点不上图、可能一条边都没有，
+   * 只靠「别人淡出」会看不出反馈（m10313），所以被悬停的点自己也要亮一下。 */
+  hovered?: boolean;
   quizGap?: number;
   /** 点了「回到上次学习点」之后的高亮脉冲（m07036）：只是临时视觉，不落库。 */
   flash?: boolean;
@@ -145,6 +148,7 @@ function ConceptNode({ data }: NodeProps<Node<ConceptData>>) {
         'group flex h-full w-full cursor-pointer items-center gap-1.5 rounded-full px-1.5 transition-all duration-150 hover:bg-sunken/70',
         data.hit ? 'bg-accent-soft ring-1 ring-accent/40' : '',
         data.flash === true ? 'kn-tree-flash' : '',
+        data.hovered === true ? 'kn-tree-hover' : '',
         data.dim ? 'opacity-30' : '',
       ].join(' ')}
       data-tier={data.tier}
@@ -213,6 +217,8 @@ type PendingData = {
   sourceId?: string;
   /** 悬停别的点时，不相关的点淡出。 */
   dim?: boolean;
+  /** 鼠标正停在它上面（与 ConceptData.hovered 同义）。 */
+  hovered?: boolean;
   /** 未看的候选也按「它将来会落在哪一层」上色，颜色语义与真节点一致（m03677）。 */
   tier: KnowledgeTier;
   /** 候选的难度：模型给的或按层级估算的（m06477 起幽灵点也一定带刻度）。 */
@@ -226,7 +232,11 @@ function PendingNode({ data }: NodeProps<Node<PendingData>>) {
   const tier = TIER_META[data.tier];
   return (
     <div
-      className={['flex h-full w-full cursor-pointer items-center gap-1.5 rounded-full px-1 transition-all duration-150 hover:bg-sunken/60', data.dim ? 'opacity-25' : ''].join(' ')}
+      className={[
+        'flex h-full w-full cursor-pointer items-center gap-1.5 rounded-full px-1 transition-all duration-150 hover:bg-sunken/60',
+        data.hovered === true ? 'kn-tree-hover' : '',
+        data.dim ? 'opacity-25' : '',
+      ].join(' ')}
       data-dim={data.dim === true ? 'true' : undefined}
       title={
         '延伸出去、还没打开过的知识点：' + data.label + '（' + data.relation + '）· 难度 ' + data.difficulty + '/5（' + DIFFICULTY_META[data.difficulty].label + '，' + (data.difficultySource === 'structure' ? '按层级估算' : '模型判断') + '）· 点击开始学'
@@ -246,14 +256,16 @@ function PendingNode({ data }: NodeProps<Node<PendingData>>) {
 }
 
 /** 「由易到难」视图的难度横带标尺（m06170）：让「上易下难」不用靠猜。 */
-type BandData = { level: QuizDifficulty; count: number };
+type BandData = { level: QuizDifficulty; count: number; dim?: boolean };
 
 function BandLabel({ data }: NodeProps<Node<BandData>>) {
   const meta = DIFFICULTY_META[data.level];
   return (
     <div
-      className="flex h-full w-full items-center gap-1.5"
-      style={{ opacity: data.count === 0 ? 0.45 : 1 }}
+      className="flex h-full w-full items-center gap-1.5 transition-opacity duration-150"
+      // 标尺也要跟着悬停淡出：displayNodes 给所有非 concept 节点都写了 dim，
+      // 早先这里只读 count，于是「由易到难」下悬停时 5 条标尺纹丝不动，看着就像高亮坏了。
+      style={{ opacity: data.dim === true ? 0.25 : data.count === 0 ? 0.45 : 1 }}
       data-band={data.level}
       title={'难度 ' + data.level + '/5 · ' + meta.label + '：' + meta.hint}
     >
@@ -269,6 +281,13 @@ interface LayoutState {
   /** concept 节点带 ConceptData，pending 是「未看」幽灵点（m03556）。 */
   nodes: Node[];
   edges: Edge[];
+  /**
+   * 过滤前的完整边表（三类都在）。悬停邻域必须用它算，不能用 edges：
+   * 「由易到难」视图会把 pending 边整批丢掉（幽灵点不渲染），一个只有候选子节点的根节点
+   * 在 edges 里就是孤点 → 悬停它时邻域只有自己、边一条也没有，画面毫无反馈
+   * （用户 m10313「某个条件下鼠标放在节点上不会高亮相关节点」，实测该模式 hover 前后 DOM 完全一致）。
+   */
+  allEdges: Edge[];
   engine: 'force' | 'difficulty';
   width: number;
   height: number;
@@ -417,6 +436,7 @@ function buildFlow(tree: KnowledgeTree, subjectId?: string, sortMode: 'hierarchy
       return {
         nodes: [...conceptNodes, ...bandNodes],
         edges: keptEdges,
+        allEdges: edges,
         engine: 'difficulty',
         width: difficultyLayout.width + LABEL_GAP + 12,
         height: difficultyLayout.height,
@@ -428,7 +448,7 @@ function buildFlow(tree: KnowledgeTree, subjectId?: string, sortMode: 'hierarchy
       const box = positioned.positions[node.id];
       if (box !== undefined) node.position = { x: box.x, y: box.y };
     }
-    return { nodes: flowNodes, edges, engine: 'force', width: positioned.width, height: positioned.height };
+    return { nodes: flowNodes, edges, allEdges: edges, engine: 'force', width: positioned.width, height: positioned.height };
   });
 }
 
@@ -513,14 +533,17 @@ export function TreePage() {
 
   /** 悬停时「和这个点直接相连」的节点 id 集合；其余节点淡出，只留下这一小簇关系。 */
   const hoverNeighbours = useMemo(() => {
-    if (hoverId === null || layout === null || showAllLinks) return null;
+    // 「全部显示」只决定哪些线常驻，不该把悬停反馈一起关掉：早先这里 return null，
+    // 于是开着全部显示时鼠标放上去什么都不发生（用户 m10313）。现在两种模式都算邻域。
+    if (hoverId === null || layout === null) return null;
+    const rendered = new Set(layout.nodes.map((node) => node.id));
     const set = new Set<string>([hoverId]);
-    for (const edge of layout.edges) {
-      if (edge.source === hoverId) set.add(edge.target);
-      if (edge.target === hoverId) set.add(edge.source);
+    for (const edge of layout.allEdges) {
+      if (edge.source === hoverId && rendered.has(edge.target)) set.add(edge.target);
+      if (edge.target === hoverId && rendered.has(edge.source)) set.add(edge.source);
     }
     return set;
-  }, [hoverId, layout, showAllLinks]);
+  }, [hoverId, layout]);
 
   const displayNodes = useMemo<Node[]>(() => {
     if (layout === null) return [];
@@ -528,7 +551,7 @@ export function TreePage() {
       const dimmedByHover = hoverNeighbours !== null && !hoverNeighbours.has(node.id);
       if (node.type !== 'concept') {
         // 「未看」虚线节点不参与掌握度/层级筛选，但同样跟随悬停淡出
-        return { ...node, data: { ...(node.data as PendingData), dim: dimmedByHover } };
+        return { ...node, data: { ...(node.data as PendingData), dim: dimmedByHover, hovered: node.id === hoverId } };
       }
       const data = node.data as ConceptData;
       const hidden = tierFilter.size > 0 && !tierFilter.has(data.tier);
@@ -536,7 +559,13 @@ export function TreePage() {
       return {
         ...node,
         hidden,
-        data: { ...data, hit, flash: flashId === node.id, dim: dimmedByHover || (hitIds !== null && !hit) },
+        data: {
+          ...data,
+          hit,
+          flash: flashId === node.id,
+          hovered: node.id === hoverId,
+          dim: dimmedByHover || (hitIds !== null && !hit),
+        },
       };
     });
   }, [layout, tierFilter, hitIds, mergeMode, mergeSource, hoverNeighbours, flashId]);
@@ -660,7 +689,8 @@ export function TreePage() {
       const onHover = hoverId !== null && (edge.source === hoverId || edge.target === hoverId);
       // 常驻的只有主干：其它关系要么开了「全部显示」，要么正在悬停这个点。
       if (kind !== 'parent' && !showAllLinks && !onHover) continue;
-      const emphasize = onHover && !showAllLinks;
+      // 开着「全部显示」时也要加粗悬停这一簇：线都在，但得看得出鼠标停的是谁的关系。
+      const emphasize = onHover;
       out.push({
         ...edge,
         hidden: false,
@@ -820,7 +850,8 @@ export function TreePage() {
               }}
               onInit={(inst) => { rf.current = inst; }}
               onMove={(_event, viewport) => setZoom(viewport.zoom)}
-              onNodeMouseEnter={(_event, node) => setHoverId(node.id)}
+              // 难度标尺（band）只是刻度不是知识点，悬停它不该把整张图淡出（m10313）
+              onNodeMouseEnter={(_event, node) => { if (node.type !== 'band') setHoverId(node.id); }}
               onNodeMouseLeave={(_event, node) => setHoverId((prev) => (prev === node.id ? null : prev))}
               onPaneClick={() => setHoverId(null)}
               minZoom={0.2}

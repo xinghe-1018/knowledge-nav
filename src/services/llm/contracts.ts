@@ -38,6 +38,11 @@ export const zT1Input = z.object({
   depth: z.number().int().min(0).max(8).optional(),
   // 深度上限（设置项 directionMaxDepth，1–4；缺省 3）。影响输出，必须进缓存键
   maxDepth: z.number().int().min(1).max(4).optional(),
+  // M10.4 换一批：本层已看过的全部子方向 label，必须避开（镜像 zT5Input.excludeLabels）。
+  // 带 default，旧调用零改动；首批为空数组时校验行为完全不变。
+  excludeLabels: z.array(z.string()).default([]),
+  // M10.4 换一批：第几批（0=首批），同时影响 prompt 与缓存键（gateway contentKeyOf）。
+  refreshIndex: z.number().int().min(0).max(20).default(0),
 });
 export const zT1Output = z
   .object({
@@ -63,7 +68,8 @@ export const zT1Output = z
       ctx.addIssue({ code: 'custom', message: '非 leaf 时 subDirections 须 6–10 个真实子方向' });
     }
   });
-export type T1Input = z.infer<typeof zT1Input>;
+/** T1 输入：用 z.input —— excludeLabels / refreshIndex 带 default，旧调用不必补字段（M10.4）。 */
+export type T1Input = z.input<typeof zT1Input>;
 export type T1Output = z.infer<typeof zT1Output>;
 
 /* ---------------------------------- T2 ---------------------------------- */
@@ -293,6 +299,16 @@ const validateT1: OutputValidator = (input, output) => {
       return `subDirection「${sub.label}」重复（§6.7 去重）`;
     }
     seen.add(sub.canonicalKey);
+  }
+  // M10.4 换一批：命中已看过的排除清单 → 违反「整批全换、不重复」（镜像 validateT5）。
+  // excludeLabels 为空时是空转，首批行为完全不变。
+  const excluded = new Set((typedInput.excludeLabels ?? []).map((label) => canonicalKeyOf(label)));
+  if (excluded.size > 0) {
+    for (const sub of (output as T1Output).subDirections) {
+      if (excluded.has(canonicalKeyOf(sub.label)) || excluded.has(sub.canonicalKey)) {
+        return `子方向「${sub.label}」命中已看过的排除清单（换一批必须整批全换）`;
+      }
+    }
   }
   return null;
 };

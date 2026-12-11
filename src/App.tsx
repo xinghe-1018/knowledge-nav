@@ -2,6 +2,7 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useViewStore } from '@/stores/viewStore';
+import { pendingCount, useBookmarkStore } from '@/stores/bookmarkStore';
 import { Icon, type IconName } from '@/components/ui/Icon';
 import { Badge } from '@/components/ui/Badge';
 import { LoadingState } from '@/components/ui/StateViews';
@@ -14,6 +15,7 @@ import { routeForEntry, useViewStackSync } from '@/lib/appNav';
 const NAV: ReadonlyArray<{ to: string; label: string; icon: IconName }> = [
   { to: '/entry', label: '入口', icon: 'signpost' },
   { to: '/tree', label: '知识树', icon: 'map' },
+  { to: '/bookmarks', label: '书签', icon: 'bookmark-plus' },
   { to: '/terms', label: '术语库', icon: 'bookmark' },
   { to: '/mistakes', label: '错题本', icon: 'chest' },
   { to: '/settings', label: '设置', icon: 'settings' },
@@ -46,6 +48,8 @@ export function AppLayout() {
   }, []);
   const mockMode = useSettingsStore((s) => s.mockMode);
   const theme = useSettingsStore((s) => s.theme);
+  // 待学书签条数：钻下去之后「我之前想学哪几个」就靠这个计数提醒（m09891）
+  const bookmarkCount = useBookmarkStore((s) => pendingCount(s.bookmarks));
   const navigate = useNavigate();
   const [offline, setOffline] = useState(() => isOffline());
   const [booted, setBooted] = useState(false);
@@ -121,6 +125,15 @@ export function AppLayout() {
               >
                 <Icon name={link.icon} size={15} />
                 {link.label}
+                {link.to === '/bookmarks' && bookmarkCount > 0 ? (
+                  <span
+                    className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-teal px-1 text-[10px] font-bold leading-none text-white"
+                    title={'还有 ' + bookmarkCount + ' 个想学的知识点没学'}
+                    aria-label={'待学书签 ' + bookmarkCount + ' 条'}
+                  >
+                    {bookmarkCount}
+                  </span>
+                ) : null}
               </NavLink>
             ))}
           </nav>

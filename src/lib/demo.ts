@@ -1,11 +1,45 @@
 import type { EdgeType, Mastery, NodeKind, Relation } from '@/types';
 import type { IconName } from '@/components/ui/Icon';
 
-/** §9.1 预设 12 个热门方向。 */
+/** §9.1 预设 12 个热门方向（= DIRECTION_POOL 第 1 批，顺序不动，旧测试/e2e 不破）。 */
 export const PRESET_DIRECTIONS = [
   '数学', '物理', '计算机', '经济学', '心理学', '历史',
   '生物', '化学', '法学', '医学', '语言学', '哲学',
 ] as const;
+
+/**
+ * M10.4 第一步「换一批」的方向池（OUTLINE-M10 §3.3）：36 个真实学科门类/一级学科。
+ * 前 12 个必须与 PRESET_DIRECTIONS 完全一致、顺序不变；第 2/3 批各 12 个。
+ * 顶层换一批是纯数据轮换（零 token、确定性、离线可用），不接 LLM。
+ */
+export const DIRECTION_POOL: readonly string[] = [
+  // 第 1 批（= 现有 PRESET_DIRECTIONS，顺序不动）
+  '数学', '物理', '计算机', '经济学', '心理学', '历史',
+  '生物', '化学', '法学', '医学', '语言学', '哲学',
+  // 第 2 批
+  '天文学', '地理学', '地质学', '大气科学', '海洋科学', '统计学',
+  '机械工程', '电子工程', '土木工程', '材料科学', '农学', '环境科学',
+  // 第 3 批
+  '神经科学', '社会学', '政治学', '人类学', '考古学', '教育学',
+  '管理学', '新闻传播学', '文学', '艺术学', '音乐学', '体育学',
+];
+
+/** 每批展示的方向数（= 顶部一行胶囊数）。 */
+export const DIRECTION_BATCH_SIZE = 12;
+
+/** 方向池总批数（第 3 批之后回绕到第 1 批）。 */
+export const DIRECTION_BATCH_COUNT = 3;
+
+/**
+ * 取第 batchIndex 批方向（0 起）。相邻两批交集为 0；越界/负 index 安全回绕。
+ * 纯函数：同一 batchIndex 必得同一批（mock 与真模型共用同一条路）。
+ */
+export function directionBatch(batchIndex: number): string[] {
+  const total = DIRECTION_POOL.length;
+  const normalized = ((batchIndex % DIRECTION_BATCH_COUNT) + DIRECTION_BATCH_COUNT) % DIRECTION_BATCH_COUNT;
+  const start = normalized * DIRECTION_BATCH_SIZE;
+  return Array.from({ length: DIRECTION_BATCH_SIZE }, (_, i) => DIRECTION_POOL[(start + i) % total]!);
+}
 
 /** 演示自述（/onboarding 预览用，T2 从中抽取概念）。 */
 export const DEMO_SELF_REPORT =

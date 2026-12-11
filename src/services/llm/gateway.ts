@@ -202,8 +202,16 @@ function contentKeyOf(task: LlmTaskId, input: unknown): string {
   const record = input as Record<string, unknown>;
   switch (task) {
     case 'T1':
-      // depth 与 maxDepth 都影响输出（§6.7 深度上限），必须入缓存键，否则撞键
-      return canonicalKeyOf(String(record.direction ?? '')) + ':d' + String(record.depth ?? 0) + ':m' + String(record.maxDepth ?? 3);
+      // depth 与 maxDepth 都影响输出（§6.7 深度上限），必须入缓存键，否则撞键。
+      // M10.4 换一批：refreshIndex 是本层批次序号，excludeLabels 是该序号下已看批次的确定性函数，
+      // 两者都入键，否则「换一批」会命中旧缓存返回同一批；x=excludeLabels.length 是廉价护栏。
+      return (
+        canonicalKeyOf(String(record.direction ?? '')) +
+        ':d' + String(record.depth ?? 0) +
+        ':m' + String(record.maxDepth ?? 3) +
+        ':r' + String(record.refreshIndex ?? 0) +
+        ':x' + String(((record.excludeLabels as string[] | undefined) ?? []).length)
+      );
     case 'T6':
       // corrections / label / granularity / parentPath 都影响正文（§6.7 第 10 条），必须全入键
       return [

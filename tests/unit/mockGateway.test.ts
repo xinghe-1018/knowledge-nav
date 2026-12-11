@@ -240,3 +240,79 @@ describe('mock 模式 T1–T10（OUTLINE §7.1）', () => {
     expect(ledger.entries[0].cacheHit).toBe(false);
   });
 });
+
+describe('mock 模式 T1 换一批（M10.4 / OUTLINE-M10 §3.4.4）', () => {
+  const labelsOf = (output: { subDirections: Array<{ label: string }> }): string[] => output.subDirections.map((s) => s.label);
+
+  it('excludeLabels 剔掉已看过的；两批拼起来 16 个真实分支不重复', async () => {
+    const gateway = mockGateway();
+    const first = await gateway.run('T1', { direction: '机器学习' });
+    const firstLabels = labelsOf(first.output);
+    const second = await gateway.run('T1', { direction: '机器学习', excludeLabels: firstLabels, refreshIndex: 1 });
+    const secondLabels = labelsOf(second.output);
+    expect(secondLabels).toHaveLength(8);
+    expect(secondLabels.filter((label) => firstLabels.includes(label))).toEqual([]);
+    expect(new Set([...firstLabels, ...secondLabels]).size).toBe(16);
+    // 换批结果同样过契约 schema 与排除校验
+    expect(TASK_SPECS.T1.outputSchema.safeParse(second.output).success).toBe(true);
+    expect(
+      TASK_SPECS.T1.validateOutput?.({ direction: '机器学习', excludeLabels: firstLabels, refreshIndex: 1 }, second.output),
+    ).toBeNull();
+  });
+
+  it('剩余真实分支不足契约下限 6 个 → 诚实 leaf，不凑数', async () => {
+    const gateway = mockGateway();
+    const firstLabels = labelsOf((await gateway.run('T1', { direction: '机器学习' })).output);
+    const secondLabels = labelsOf(
+      (await gateway.run('T1', { direction: '机器学习', excludeLabels: firstLabels, refreshIndex: 1 })).output,
+    );
+    const twelve = [...firstLabels, ...secondLabels.slice(0, 4)];
+    const result = await gateway.run('T1', { direction: '机器学习', excludeLabels: twelve, refreshIndex: 2 });
+    expect(result.output.leaf).toBe(true);
+    expect(result.output.subDirections).toEqual([]);
+  });
+
+  it('16 个真实分支全部看遍 → leaf，且子方向为空数组', async () => {
+    const gateway = mockGateway();
+    const firstLabels = labelsOf((await gateway.run('T1', { direction: '机器学习' })).output);
+    const secondLabels = labelsOf(
+      (await gateway.run('T1', { direction: '机器学习', excludeLabels: firstLabels, refreshIndex: 1 })).output,
+    );
+    const all = [...firstLabels, ...secondLabels];
+    const result = await gateway.run('T1', { direction: '机器学习', excludeLabels: all, refreshIndex: 2 });
+    expect(result.output.leaf).toBe(true);
+    expect(result.output.subDirections).toEqual([]);
+  });
+
+  it('首批仍是原来那 8 个（顺序不动，回归旧断言 / e2e）', async () => {
+    const gateway = mockGateway();
+    // 机器学习前 8 个 = 施工前的原序（§3.4.4「前 8 个保持原样原序」）
+    const first = await gateway.run('T1', { direction: '机器学习' });
+    expect(labelsOf(first.output)).toEqual(['监督学习', '无监督学习', '深度学习', '强化学习', '模型评估', '特征工程', '正则化', '集成学习']);
+
+    // 第二批 = 剩下 8 个，从 refreshIndex 起环形取（§3.4.4 的 rotation 口径），与首批交集 0
+    const second = await gateway.run('T1', { direction: '机器学习', excludeLabels: labelsOf(first.output), refreshIndex: 1 });
+    const secondLabels = labelsOf(second.output);
+    expect(secondLabels).toHaveLength(8);
+    expect([...secondLabels].sort()).toEqual(
+      ['半监督学习', '自监督学习', '迁移学习', '联邦学习', '概率图模型', '核方法', '降维', '在线学习'].sort(),
+    );
+    expect(secondLabels.filter((label) => labelsOf(first.output).includes(label))).toEqual([]);
+  });
+
+  it('分类表外的方向仍 leaf（自定义方向的兜底）', async () => {
+    const result = await mockGateway().run('T1', { direction: '某个表外方向' });
+    expect(result.output.leaf).toBe(true);
+    expect(result.output.subDirections).toEqual([]);
+  });
+
+  it('同一批号 + 同一排除清单输出确定（可复现、可缓存）', async () => {
+    const gateway = mockGateway();
+    const input = { direction: '心理学', excludeLabels: ['认知心理学', '发展心理学'], refreshIndex: 1 };
+    const a = await gateway.run('T1', input);
+    const b = await gateway.run('T1', input);
+    expect(a.output).toEqual(b.output);
+    expect(labelsOf(a.output)).not.toContain('认知心理学');
+    expect(labelsOf(a.output)).not.toContain('发展心理学');
+  });
+});

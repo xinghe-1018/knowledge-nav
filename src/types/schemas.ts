@@ -232,6 +232,55 @@ export const zViewStackEntry = z.object({
 export type ViewStackEntry = z.infer<typeof zViewStackEntry>;
 
 /* -------------------------------------------------------------------------- */
+/* 书签（想学清单）                                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * 书签来源（2026-12-11 用户 m09891「把这几个想学的知识保存起来」）：
+ * candidate=右侧候选卡、keyword=正文 [[kw]] 胶囊、node=已有知识点（标题旁收藏）。
+ */
+export const zBookmarkSource = z.enum(['candidate', 'keyword', 'node']);
+export type BookmarkSource = z.infer<typeof zBookmarkSource>;
+
+/** pending=待学；done=已学（打开过该知识点后自动标记，可手动改回）。 */
+export const zBookmarkStatus = z.enum(['pending', 'done']);
+export type BookmarkStatus = z.infer<typeof zBookmarkStatus>;
+
+/**
+ * 一条「想学」书签。
+ *
+ * 两条硬口径：
+ * - H4 懒生成：收藏候选/关键词时**不建 ConceptNode**（nodeId 留空），点开时才落点，
+ *   否则知识树会被一堆没学过的壳节点污染；
+ * - H6 视图与认知分离：origin* 只是「收藏时你在哪一页」的视图现场快照，
+ *   「回到收藏处」只截断/重建视图栈，绝不回滚学习记录。
+ */
+export const zBookmark = z.object({
+  id: z.string().min(1),
+  /** 归一化概念键：同一概念从不同页收藏只留一条（去重键）。 */
+  canonicalKey: z.string().min(1),
+  label: z.string().min(1),
+  /** 已落成节点时记下 id；候选/关键词收藏时为空（点开才建）。 */
+  nodeId: z.string().min(1).optional(),
+  source: zBookmarkSource,
+  /** 收藏时正在读的知识点（「回到收藏处」的兜底落点）。 */
+  originNodeId: z.string().min(1).optional(),
+  /** 收藏时的栈项 viewId：还在栈里就精确截断回去（连滚动位置一起恢复）。 */
+  originViewId: z.string().min(1).optional(),
+  /** 收藏时那一页的候选批次：候选来源据此懒落点并保住父子关系，回到来源据此恢复同一批。 */
+  originBatchId: z.string().min(1).optional(),
+  /** 候选理由（≤20 字，与 zCandidateItem.reason 同口径）。 */
+  reason: z.string().max(20).optional(),
+  relation: zRelation.optional(),
+  direction: zCandidateDirection.optional(),
+  difficulty: zQuizDifficulty.optional(),
+  createdAt: z.number().int().nonnegative(),
+  status: zBookmarkStatus,
+  doneAt: z.number().int().nonnegative().optional(),
+});
+export type Bookmark = z.infer<typeof zBookmark>;
+
+/* -------------------------------------------------------------------------- */
 /* 测量                                                                        */
 /* -------------------------------------------------------------------------- */
 
@@ -441,6 +490,19 @@ export const zExportBundle = z.object({
   selfReports: z.array(zSelfReport),
   /** 恢复现场用。 */
   viewStack: z.array(zViewStackEntry),
-  settings: zExportedSettings,
+  /**
+   * 设置（m10449 起**不再写进用户导出文件**）：导出只装学习数据——用户画像/自述、节点与正文、边、
+   * 掌握状态、候选批、测量记录、书签、视图栈。模型/主题/参数是本机配置，不该跟着数据走。
+   * 这里保留 optional 而不是删字段：旧导出文件的 checksum 把 settings 算了进去，删掉会让 zod 解析后
+   * 重算的校验和对不上，用户自己的旧备份就再也导不进来。解析后一律忽略它（applyOverwrite 默认不动设置）；
+   * 内部「覆盖前备份」仍写这个键，回滚才完整。
+   */
+  settings: zExportedSettings.optional(),
+  /**
+   * 想学书签（m09891）。**optional 而不是 default([])**：checksum 是对 zod 解析后的对象重算的，
+   * 若给默认值，旧导出文件（没有这个字段）解析后会多出 bookmarks:[]，校验和必然对不上而被拒。
+   * 空清单时导出也不写这个键，旧文件与新文件双向兼容。
+   */
+  bookmarks: z.array(zBookmark).optional(),
 });
 export type ExportBundle = z.infer<typeof zExportBundle>;

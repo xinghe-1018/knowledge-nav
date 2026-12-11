@@ -18,6 +18,7 @@ import { ExampleCallout, ExamplePlaceholder } from '@/components/ExampleCallout'
 import { GenealogyDrawer } from '@/components/GenealogyDrawer';
 import { useCognitionStore } from '@/stores/cognitionStore';
 import { useViewStore } from '@/stores/viewStore';
+import { isBookmarked, pendingCount, useBookmarkStore } from '@/stores/bookmarkStore';
 import { useAppBack, useTrailNavigate } from '@/lib/appNav';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { RELATION_META } from '@/lib/demo';
@@ -27,6 +28,7 @@ import { stripDuplicateHeading, stripExampleSection } from '@/services/markup';
 import { generateCandidateBatch } from '@/services/candidateEngine';
 import { openCandidatePage } from '@/services/candidateSelection';
 import { linkChildToParent } from '@/services/hierarchy';
+import { toggleCandidateBookmark, toggleKeywordBookmark, toggleNodeBookmark } from '@/services/bookmarks';
 import { ensureNodeContent, isMockContent } from '@/services/nodeContent';
 import { recordCorrection, recordNodeOpen, recordNodeStudied, setUserMark } from '@/services/genealogy';
 import { openNodeContent, openTermDetail, openTree, saveScrollTop, trailEntries } from '@/services/viewNavigator';
@@ -106,6 +108,10 @@ export function NodePage() {
   const [correctionOpen, setCorrectionOpen] = useState(false);
   const [correctionText, setCorrectionText] = useState('');
   const [markBusy, setMarkBusy] = useState(false);
+  /** 书签动作的回执（收藏/取消/重开），显示在顶栏下方。 */
+  const [bookmarkNote, setBookmarkNote] = useState<string | null>(null);
+  const bookmarks = useBookmarkStore((s) => s.bookmarks);
+  const bookmarkPending = pendingCount(bookmarks);
 
   const requestRef = useRef(0);
   const enteredAtRef = useRef<number>(Date.now());
@@ -148,7 +154,11 @@ export function NodePage() {
     enteredAtRef.current = Date.now();
     reachedBottomRef.current = false;
     studiedRef.current = false;
+    setBookmarkNote(null);
     recordNodeOpen(node.id);
+    // 书签（m09891）：打开即算「已学」，把对应书签标掉并回填 nodeId（候选书签落点后才知道它是哪个节点）。
+    // 无变化时 store 不写，不会触发多余的自动保存。
+    useBookmarkStore.getState().markDoneFor(node.id, node.canonicalKey);
     // 非 mock 模式下忽略 mock 时期生成的正文（避免看到「演示关卡（mock）」这类文案）
     setContent(node.content !== undefined && !(mockMode !== true && isMockContent(node.content)) ? node.content : null);
     void loadContent(false);
@@ -199,9 +209,12 @@ export function NodePage() {
     if (refreshTick === 0) {
       const stack = useViewStore.getState().stack;
       const top = stack[stack.length - 1];
-      const reused = top?.nodeId === nodeId && top.batchId !== undefined
+      const candidateBatch = top?.nodeId === nodeId && top.batchId !== undefined
         ? useCognitionStore.getState().batches[top.batchId]
         : undefined;
+      // 批次必须真的属于这一页：点候选时压栈记的是**父节点**的 batchId（openCandidatePage），
+      // 不加这个守卫就会把父节点的候选摆到子节点页上（从书签「开始学」也走同一条路）。
+      const reused = candidateBatch !== undefined && candidateBatch.parentNodeId === nodeId ? candidateBatch : undefined;
       if (reused !== undefined) {
         setBatch(reused);
         setCandidatesError(null);
@@ -261,6 +274,31 @@ export function NodePage() {
     navigate('/node/' + encodeURIComponent(newId));
   };
 
+  /** 候选卡上的书签：不建节点、不烧 token（H4），只把候选信息 + 收藏位置存起来。 */
+  const bookmarkCandidate = (item: CandidateItem) => {
+    if (batch === null) return;
+    const result = toggleCandidateBookmark(batch, item);
+    setBookmarkNote(result.added
+      ? (result.reopened
+        ? '已把「' + item.label + '」标回待学，收藏位置更新到这一页。'
+        : '已收藏「' + item.label + '」。学完别的之后，从书签回这一页就能接着挑剩下的。')
+      : '已取消收藏「' + item.label + '」。');
+  };
+
+  /** 正文 [[kw]] 胶囊右半边的书签：同样不建节点。 */
+  const bookmarkKw = (key: string, displayText?: string) => {
+    const label = displayText ?? key;
+    const result = toggleKeywordBookmark(key, displayText);
+    setBookmarkNote(result.added ? '已收藏「' + label + '」。' : '已取消收藏「' + label + '」。');
+  };
+
+  /** 标题旁「收藏这个知识点」。 */
+  const bookmarkCurrent = () => {
+    if (node === undefined) return;
+    const result = toggleNodeBookmark(node);
+    setBookmarkNote(result.added ? '已收藏当前知识点「' + node.label + '」。' : '已取消收藏「' + node.label + '」。');
+  };
+
   const mark = async (value: 'understood' | 'blurry' | 'confused') => {
     if (nodeId === undefined) return;
     setMarkBusy(true);
@@ -286,17 +324,22 @@ export function NodePage() {
   const items = batch?.items ?? [];
   const currentMark = state?.mastery;
 
-  // 键盘：1–5 选候选、R 刷新、Esc 关浮层（输入框内不拦截）
+  // 键盘：1–9 选候选、Shift+1–9 收藏候选、B 收藏当前知识点、R 刷新、Esc 关浮层（输入框内不拦截）
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
       if (event.key === 'Escape') { setTermKey(null); setDrawer(false); setCorrectionOpen(false); return; }
       if (event.key === 'r' || event.key === 'R') { refreshCandidates(); return; }
-      const n = Number(event.key);
+      if (event.key === 'b' || event.key === 'B') { bookmarkCurrent(); return; }
+      // Shift+数字时 event.key 会变成 !@#…（US 布局），所以用 event.code 认数字行，跨布局一致
+      const digit = /^Digit([1-9])$/.exec(event.code);
+      const n = digit !== null ? Number(digit[1]) : Number(event.key);
       if (n >= 1 && n <= 9) {
         const item = items[n - 1];
-        if (item !== undefined) void openCandidate(item);
+        if (item === undefined) return;
+        if (event.shiftKey) bookmarkCandidate(item);
+        else void openCandidate(item);
       }
     };
     window.addEventListener('keydown', handler);
@@ -306,7 +349,7 @@ export function NodePage() {
   if (node === undefined) {
     return (
       <div>
-        <PageTopBar onBack={back} crumbs={[]} currentNodeLabel="未知节点" onTree={() => { openTree(); navigate('/tree'); }} onDrawer={() => setDrawer(true)} />
+        <PageTopBar onBack={back} crumbs={[]} currentNodeLabel="未知节点" onTree={() => { openTree(); navigate('/tree'); }} onDrawer={() => setDrawer(true)} onBookmarks={() => navigate('/bookmarks')} bookmarkCount={bookmarkPending} />
         <EmptyState
           icon="search"
           title="没有找到这个节点"
@@ -322,10 +365,26 @@ export function NodePage() {
   const streamingNow = contentLoading && streaming.length > 0;
 
   // 标题区在「生成中 / 完成后」共用：完成后不要因为标题、徽章插进来而把正文整体往下推（m07797）
+  const currentBookmarked = isBookmarked(bookmarks, node.canonicalKey);
   const nodeHeading = (
     <>
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">{node.label}</h1>
+              <button
+                type="button"
+                onClick={bookmarkCurrent}
+                aria-pressed={currentBookmarked}
+                aria-label={currentBookmarked ? '取消收藏当前知识点' : '把当前知识点收进书签（B）'}
+                title={currentBookmarked ? '已在书签里（点一下取消）' : '收进书签，稍后再学（B）'}
+                className={[
+                  'pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 sticker',
+                  currentBookmarked
+                    ? 'border-teal bg-teal text-white'
+                    : 'border-line bg-surface text-muted hover:border-teal/60 hover:text-teal',
+                ].join(' ')}
+              >
+                <Icon name={currentBookmarked ? 'bookmark-check' : 'bookmark-plus'} size={15} />
+              </button>
               <Badge tone="neutral" icon={<Icon name="layers" size={12} />}>粒度 {node.granularity}</Badge>
               {nodeDifficulty !== undefined ? (
                 <Badge
@@ -386,7 +445,18 @@ export function NodePage() {
         currentNodeLabel={node.label}
         onTree={() => { openTree(); navigate('/tree'); }}
         onDrawer={() => setDrawer(true)}
+        onBookmarks={() => navigate('/bookmarks')}
+        bookmarkCount={bookmarkPending}
       />
+      {bookmarkNote ? (
+        <p className="mb-4 flex items-start gap-2 rounded-md border border-teal/30 bg-teal-soft px-3.5 py-2 text-[13px] leading-5 text-ink-soft" role="status">
+          <Icon name="bookmark-check" size={14} className="mt-0.5 shrink-0 text-teal" />
+          <span className="min-w-0 flex-1">{bookmarkNote}</span>
+          <button type="button" className="shrink-0 rounded px-1 text-muted hover:text-ink" onClick={() => navigate('/bookmarks')}>
+            看书签
+          </button>
+        </p>
+      ) : null}
 
       {/* 骨架只给「压根没有正文可看」的情况；已有正文时重新生成不铺骨架，
           否则页面上会同时出现上面一片骨架 + 下面已经加载好的正文（m08594） */}
@@ -453,6 +523,7 @@ export function NodePage() {
                 setTermKey(key);
               }}
               onKwClick={openKw}
+              onKwBookmark={bookmarkKw}
               className="mt-4"
             />
 
@@ -528,6 +599,11 @@ export function NodePage() {
                 刷新 <kbd className="ml-1 rounded border border-line px-1 text-[10px] text-muted">R</kbd>
               </Button>
             </div>
+            {items.length > 0 ? (
+              <p className="mb-2 text-[11px] leading-4 text-muted">
+                一次只能进一个？点卡片右侧的书签图标（或 <kbd className="rounded border border-line px-1 text-[10px]">Shift</kbd>+<kbd className="rounded border border-line px-1 text-[10px]">1…{Math.min(9, items.length)}</kbd>）先存起来，学完从书签回这一页接着挑。
+              </p>
+            ) : null}
             {candidatesLoading && batch === null ? (
               <div className="space-y-3">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-[72px] animate-pulse-soft rounded-lg bg-sunken" />)}</div>
             ) : candidatesError ? (
@@ -538,34 +614,57 @@ export function NodePage() {
               <div key={batch?.id ?? 'none'} className="kn-crossfade space-y-3">
                 {items.map((item, i) => {
                   const meta = RELATION_META[item.relation];
+                  const saved = isBookmarked(bookmarks, item.canonicalKey);
                   return (
-                    <button
+                    // 外层是 div 而不是 button：里面要放两个真按钮（进去学 / 先收藏），
+                    // button 套 button 是非法 HTML，也会让键盘与读屏只认得到一个动作。
+                    <div
                       key={item.canonicalKey}
-                      type="button"
-                      disabled={opening !== null}
-                      onClick={() => void openCandidate(item)}
-                      className="group chip-quest flex w-full items-start gap-3 rounded-xl border border-line bg-surface p-4 text-left pressable hover:border-accent-line hover:bg-accent-soft/40 hover:shadow-card disabled:opacity-60"
+                      className="group chip-quest flex w-full items-start gap-2 rounded-xl border border-line bg-surface p-4 pressable hover:border-accent-line hover:bg-accent-soft/40 hover:shadow-card"
                     >
-                      <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line bg-sunken font-mono text-xs font-bold text-muted group-hover:border-accent group-hover:bg-accent group-hover:text-white">
-                        {opening === item.canonicalKey ? <Icon name="loader" size={12} className="animate-spin" /> : i + 1}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1.5">
-                          <Icon name={meta.icon} size={14} className="text-accent" />
-                          <span className="truncate text-sm font-medium text-ink">{item.label}</span>
+                      <button
+                        type="button"
+                        disabled={opening !== null}
+                        onClick={() => void openCandidate(item)}
+                        className="flex min-w-0 flex-1 items-start gap-3 text-left disabled:opacity-60"
+                      >
+                        <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line bg-sunken font-mono text-xs font-bold text-muted group-hover:border-accent group-hover:bg-accent group-hover:text-white">
+                          {opening === item.canonicalKey ? <Icon name="loader" size={12} className="animate-spin" /> : i + 1}
                         </span>
-                        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
-                          <span className="truncate">{item.reason}</span>
-                          {item.difficulty !== undefined ? (
-                            <span className="ml-auto inline-flex shrink-0 items-center gap-1" title={'这个候选的难度：' + DIFFICULTY_META[item.difficulty].label + '（' + item.difficulty + '/5）· ' + DIFFICULTY_META[item.difficulty].hint}>
-                              <DifficultyMeter level={item.difficulty} size="xs" />
-                              <span className="text-[10px]">{DIFFICULTY_META[item.difficulty].label}</span>
-                            </span>
-                          ) : null}
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-1.5">
+                            <Icon name={meta.icon} size={14} className="text-accent" />
+                            <span className="truncate text-sm font-medium text-ink">{item.label}</span>
+                          </span>
+                          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
+                            <span className="truncate">{item.reason}</span>
+                            {item.difficulty !== undefined ? (
+                              <span className="ml-auto inline-flex shrink-0 items-center gap-1" title={'这个候选的难度：' + DIFFICULTY_META[item.difficulty].label + '（' + item.difficulty + '/5）· ' + DIFFICULTY_META[item.difficulty].hint}>
+                                <DifficultyMeter level={item.difficulty} size="xs" />
+                                <span className="text-[10px]">{DIFFICULTY_META[item.difficulty].label}</span>
+                              </span>
+                            ) : null}
+                          </span>
                         </span>
-                      </span>
-                      <Badge tone={item.relation === 'subtopic' ? 'accent' : item.relation === 'application' ? 'success' : item.relation === 'confusable' ? 'warning' : 'outline'}>{meta.label}</Badge>
-                    </button>
+                        <Badge tone={item.relation === 'subtopic' ? 'accent' : item.relation === 'application' ? 'success' : item.relation === 'confusable' ? 'warning' : 'outline'}>{meta.label}</Badge>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => bookmarkCandidate(item)}
+                        aria-pressed={saved}
+                        data-bookmarked={saved ? '1' : '0'}
+                        aria-label={(saved ? '取消收藏候选 ' : '把候选收进书签：') + item.label}
+                        title={saved ? '已在书签里（点一下取消）' : '先存起来，稍后再学（Shift+' + (i + 1) + '）——不建节点、不烧 token'}
+                        className={[
+                          'pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2',
+                          saved
+                            ? 'border-teal bg-teal text-white'
+                            : 'border-line bg-sunken text-muted hover:border-teal/60 hover:bg-teal-soft hover:text-teal',
+                        ].join(' ')}
+                      >
+                        <Icon name={saved ? 'bookmark-check' : 'bookmark-plus'} size={13} />
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -592,7 +691,7 @@ export function NodePage() {
 }
 
 function PageTopBar({
-  onBack, crumbs, onCrumb, currentNodeLabel, onTree, onDrawer,
+  onBack, crumbs, onCrumb, currentNodeLabel, onTree, onDrawer, onBookmarks, bookmarkCount,
 }: {
   /* 面包屑按栈项跳转：先截栈再导航（m07333，见 useTrailNavigate），不能整页刷新 */
   onBack: () => void;
@@ -601,6 +700,8 @@ function PageTopBar({
   currentNodeLabel: string;
   onTree: () => void;
   onDrawer: () => void;
+  onBookmarks: () => void;
+  bookmarkCount: number;
 }) {
   return (
     <div className="mb-5 flex flex-wrap items-center gap-2 text-sm">
@@ -623,6 +724,21 @@ function PageTopBar({
       <div className="ml-auto flex items-center gap-2">
         <Button size="sm" variant="ghost" icon={<Icon name="network" size={15} />} onClick={onDrawer}>谱系</Button>
         <Button size="sm" variant="ghost" icon={<Icon name="network" size={15} />} onClick={onTree}>知识树</Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Icon name="bookmark-plus" size={15} />}
+          onClick={onBookmarks}
+          title="想学清单：钻下去之前先存起来，学完一个再回到收藏那一页挑剩下的"
+          aria-label={'书签，待学 ' + bookmarkCount + ' 条'}
+        >
+          书签
+          {bookmarkCount > 0 ? (
+            <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-teal px-1 text-[10px] font-bold leading-none text-white">
+              {bookmarkCount}
+            </span>
+          ) : null}
+        </Button>
       </div>
     </div>
   );

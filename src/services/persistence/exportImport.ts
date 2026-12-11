@@ -2,15 +2,15 @@
  * 导出 / 导入文件（OUTLINE §5 / §6.5 / §10，M4）。
  *
  * 导出：ExportBundle + SHA-256(规范化 JSON，不含 checksum)；
- *       settings 用 toExportedSettings 显式挑字段——apiKey 绝不会进文件（AGENTS.md 铁律 5）。
+ *       **只装学习数据，不含任何设置**（m10449）：用户画像/自述、节点与正文、边、掌握状态、
+ *       候选批、测量记录、书签、视图栈。模型/主题/参数属于本机配置，不跟着数据走；apiKey 自然也不在（铁律 5）。
  * 导入：zExportBundle 校验 → schemaVersion 检查 → 重算 checksum，逐层给出明确中文错误。
  *
  * 规范化 JSON 与 JSON.stringify 语义对齐（对象键排序、去空白、undefined 字段略过），
  * 这样「内存对象算出的 checksum」与「文件解析后再算」必然一致。
  */
 import { APP_VERSION } from '@/lib/constants';
-import { toExportedSettings } from '@/types/factories';
-import type { ConceptNode, ExportBundle, Settings, ViewStackEntry } from '@/types';
+import type { Bookmark, ConceptNode, ExportBundle, ViewStackEntry } from '@/types';
 import { zExportBundle } from '@/types/schemas';
 import type { CognitionSnapshot } from './db';
 
@@ -20,6 +20,8 @@ export type ExportBundlePayload = Omit<ExportBundle, 'checksum'>;
 export interface BuildExportBundleOptions {
   /** 是否带节点正文缓存，默认 true（导出即学习记录，§10）。 */
   includeContent?: boolean;
+  /** 想学书签（m09891）；空清单时不写这个键，旧文件与新文件双向兼容（见 zExportBundle.bookmarks 注释）。 */
+  bookmarks?: Bookmark[];
 }
 
 /**
@@ -67,16 +69,16 @@ function byNodeId(a: { nodeId: string }, b: { nodeId: string }): number {
 }
 
 /**
- * 组装导出文件（不含 apiKey；checksum 覆盖除自身外的全部字段）。
+ * 组装导出文件（只含学习数据，不含设置与 apiKey；checksum 覆盖除自身外的全部字段）。
  * 数组做稳定排序，让「同一份数据」导出两次除 exportedAt 外内容一致。
  */
 export async function buildExportBundle(
   snapshot: CognitionSnapshot,
-  settings: Settings,
   viewStack: ViewStackEntry[],
   opts: BuildExportBundleOptions = {},
 ): Promise<ExportBundle> {
   const includeContent = opts.includeContent ?? true;
+  const bookmarks = [...(opts.bookmarks ?? [])].sort(byId);
   const nodes = Object.values(snapshot.nodes)
     .map((node) => (includeContent ? node : stripNodeContent(node)))
     .sort(byId);
@@ -96,7 +98,8 @@ export async function buildExportBundle(
     quizSessions: Object.values(snapshot.quizSessions).sort(byId),
     selfReports: [...snapshot.selfReports],
     viewStack: [...viewStack],
-    settings: toExportedSettings(settings),
+    // 空清单不写键：旧导出文件没有 bookmarks，重算 checksum 时也不能凭空多出一个 []。
+    ...(bookmarks.length > 0 ? { bookmarks } : {}),
   };
 
   const checksum = await sha256Hex(stableStringify(payload));
