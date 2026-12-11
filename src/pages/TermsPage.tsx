@@ -7,7 +7,7 @@
  * ③ 点一条术语进 /term/:key（视图栈照常压栈，回退回到这里或来源页，H6/H9）。
  * 术语不在知识树里出现，也不写认知状态。
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -18,19 +18,56 @@ import { TextInput } from '@/components/ui/Field';
 import { EmptyState } from '@/components/ui/StateViews';
 import { Button } from '@/components/ui/Button';
 import { useCognitionStore } from '@/stores/cognitionStore';
-import { buildTermIndex, type TermEntry } from '@/services/termIndex';
+import type { TermEntry, TermIndex } from '@/services/termIndex';
+import { getRetrievalBackend, nextRequestId } from '@/services/retrieval';
 import { openTermDetail } from '@/services/viewNavigator';
 import { DifficultyMeter } from '@/components/ui/DifficultyMeter';
 import { DIFFICULTY_META } from '@/services/difficulty';
 
 const UNCLASSIFIED = "__unclassified__";
 
+/** 空索引（请求还没回来时先用它渲染页头，别让「0 个术语」闪一下）。 */
+const EMPTY_INDEX: TermIndex = { groups: [], total: 0 };
+
+/**
+ * 术语索引的模块级缓存（M11.4）：store 的 nodes/edges/states 是不可变替换的，
+ * 同一批引用再次进页面就直接复用上次结果，不必再往 Worker 搬一遍。
+ */
+let termIndexCache: { nodes: unknown; edges: unknown; states: unknown; index: TermIndex } | null = null;
+
 export function TermsPage() {
   const navigate = useNavigate();
   const nodes = useCognitionStore((s) => s.nodes);
   const edges = useCognitionStore((s) => s.edges);
   const states = useCognitionStore((s) => s.states);
-  const index = useMemo(() => buildTermIndex({ nodes, edges, states }), [nodes, edges, states]);
+  /** 术语索引（M11.4 起由检索后端构建，默认在 Worker 里算）。 */
+  const [index, setIndex] = useState<TermIndex>(EMPTY_INDEX);
+  const [indexReady, setIndexReady] = useState(false);
+
+  useEffect(() => {
+    if (termIndexCache !== null && termIndexCache.nodes === nodes && termIndexCache.edges === edges && termIndexCache.states === states) {
+      setIndex(termIndexCache.index);
+      setIndexReady(true);
+      return undefined;
+    }
+    const controller = new AbortController();
+    let disposed = false;
+    const requestId = nextRequestId('terms');
+    void getRetrievalBackend()
+      .request({ kind: 'term-index', requestId, input: { nodes, edges, states } }, { signal: controller.signal })
+      .then((response) => {
+        if (disposed || !response.ok || response.kind !== 'term-index') return;
+        termIndexCache = { nodes, edges, states, index: response.index };
+        setIndex(response.index);
+        setIndexReady(true);
+      })
+      .catch(() => {
+        // 后端挂了也不该让术语库变白屏：保持上一次的索引（首次则空态）。
+        if (!disposed) setIndexReady(true);
+      });
+    return () => { disposed = true; controller.abort(); };
+  }, [nodes, edges, states]);
+
   const [query, setQuery] = useState("");
   const [subjectKey, setSubjectKey] = useState<string | undefined>(undefined);
 
@@ -71,7 +108,9 @@ export function TermsPage() {
         actions={<Badge tone="neutral">{index.total} 个术语</Badge>}
       />
 
-      {index.total === 0 ? (
+      {!indexReady ? (
+        <Card flush className="p-4 text-sm text-ink-soft" role="status" data-terms-pending="true">正在整理术语库…</Card>
+      ) : index.total === 0 ? (
         <EmptyState
           icon="bookmark"
           title="术语库还是空的"

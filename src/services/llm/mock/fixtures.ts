@@ -7,6 +7,8 @@ import type {
   T10Output,
   T11Input,
   T11Output,
+  T12Input,
+  T12Output,
   T2Input,
   T2Output,
   T3Input,
@@ -582,11 +584,52 @@ export function mockT8(input: T8Input): T8Output {
 
 /* ---------------------------------- T9 ---------------------------------- */
 
+/**
+ * mock 模式的同义词组（只服务 mock，产品代码不依赖、也不许把它当成领域词表）：
+ * 组内任一写法对上组内某个既有节点，就判 certain 别名 —— 让「LLM」能复用「大语言模型」的节点，
+ * 从而在 mock 下就能演练 M7.3 的别名复用路径，不必真调 T9。
+ */
+const MOCK_T9_SYNONYM_GROUPS: readonly (readonly string[])[] = [
+  ['大语言模型', 'LLM', 'large language model', '大型语言模型'],
+  ['机器学习', 'ML', 'machine learning'],
+  ['人工智能', 'AI', 'artificial intelligence'],
+  ['深度学习', 'DL', 'deep learning'],
+  ['神经网络', 'neural network', 'neural net'],
+  ['强化学习', 'RL', 'reinforcement learning'],
+  ['支持向量机', 'SVM', 'support vector machine'],
+  ['自然语言处理', 'NLP', 'natural language processing'],
+  ['卷积神经网络', 'CNN', 'convolutional neural network'],
+  ['循环神经网络', 'RNN', 'recurrent neural network'],
+  ['随机梯度下降', 'SGD', 'stochastic gradient descent'],
+  ['生成式预训练变换器', 'GPT', 'generative pre-trained transformer'],
+  ['知识图谱', 'knowledge graph'],
+  ['决策树', 'decision tree'],
+  ['朴素贝叶斯', 'naive bayes'],
+];
+
+/** 标签落在哪个同义词组（返回组的归一键）；不在任何组里返回 null。 */
+function mockSynonymGroupKeyOf(label: string): string | null {
+  const normalized = normalizeLabel(label);
+  for (const group of MOCK_T9_SYNONYM_GROUPS) {
+    if (group.some((word) => normalizeLabel(word) === normalized)) return normalizeLabel(group[0]);
+  }
+  return null;
+}
+
 export function mockT9(input: T9Input): T9Output {
-  const existing = new Map(input.existingNodes.map((node) => [canonicalKeyOf(node.label), node.canonicalKey]));
+  const exact = new Map<string, string>();
+  const byGroup = new Map<string, string>();
+  for (const node of input.existingNodes) {
+    exact.set(canonicalKeyOf(node.label), node.canonicalKey);
+    exact.set(node.canonicalKey, node.canonicalKey);
+    const groupKey = mockSynonymGroupKeyOf(node.label);
+    if (groupKey !== null && !byGroup.has(groupKey)) byGroup.set(groupKey, node.canonicalKey);
+  }
   return {
     aliases: input.newLabels.map((newLabel) => {
-      const hit = existing.get(canonicalKeyOf(newLabel));
+      const direct = exact.get(canonicalKeyOf(newLabel));
+      const groupKey = direct === undefined ? mockSynonymGroupKeyOf(newLabel) : null;
+      const hit = direct ?? (groupKey === null ? undefined : byGroup.get(groupKey));
       return {
         newLabel,
         existingCanonicalKey: hit ?? null,
@@ -685,6 +728,35 @@ export function mockT11(input: T11Input): T11Output {
   };
 }
 
+/* ------------------------------ T12 随身问答 ----------------------------- */
+
+/**
+ * 复述用户问题前 20 字 + 当前页标签，用来验证「上下文确实进了模型」与 UI 流式。
+ * 明确标注 mock，不冒充真模型内容。
+ */
+export function mockT12(input: T12Input): T12Output {
+  const question = input.question.trim().slice(0, 20);
+  const label = input.context?.nodeLabel;
+  const target = label === undefined ? '当前这一页' : '「' + label + '」这一页';
+  const excerptLine =
+    input.context?.excerpt === undefined
+      ? ''
+      : '你引用的那段是「' + input.context.excerpt.trim().slice(0, 40) + '」。';
+  return {
+    answer:
+      '（mock 回答）你问的是「' +
+      question +
+      '」。围绕' +
+      target +
+      '，先把问题缩成一个能验证的小结论，再回到正文里找对应段落。' +
+      excerptLine +
+      'mock 模式不联网；接上真实模型（T12）后这里会换成带页面引用的具体回答。',
+    suggestions: ['这页我该先看哪一段？'],
+    usedContext: label !== undefined,
+    disputed: false,
+  };
+}
+
 /* ------------------------------ 统一分发 -------------------------------- */
 
 /**
@@ -714,6 +786,8 @@ export function buildMockOutput(task: LlmTaskId, input: unknown): unknown {
       return mockT10(input as T10Input);
     case 'T11':
       return mockT11(input as T11Input);
+    case 'T12':
+      return mockT12(input as T12Input);
     default: {
       const exhaustive: never = task;
       throw new Error(`未实现的 mock 任务：${String(exhaustive)}`);

@@ -433,6 +433,73 @@ const validateT11: OutputValidator = (input, output) => {
   return null;
 };
 
+/* ---------------------------------- T12 ---------------------------------- */
+
+/**
+ * 随身问答（M9，OUTLINE-NEXT §4.3）：流式回答用户对当前页面的追问。
+ * context 是 UI 侧采集的页面快照（只采路由/标题/正文/选中文字，不抓 DOM 全文、不做埋点）。
+ */
+export const zT12Context = z.object({
+  /** 当前路由（如 /node/xxx、/term/yyy）。 */
+  route: z.string().max(500),
+  nodeId: z.string().min(1).max(200).optional(),
+  nodeLabel: z.string().min(1).max(200).optional(),
+  nodeKey: z.string().min(1).max(200).optional(),
+  /** 当前页正文（UI 侧已按段落边界截到 4000 字以内）。 */
+  markdown: z.string().max(4000).optional(),
+  /** 用户选中的文字（已截到 600 字以内）。 */
+  excerpt: z.string().max(600).optional(),
+  termKey: z.string().min(1).max(200).optional(),
+  /** 从当前节点回溯的父级标签（近→远，最多 6 层）。 */
+  pathLabels: z.array(z.string().min(1).max(120)).max(6).optional(),
+});
+
+/** 一问一答的滚动历史（§4.3：最多 16 条、每条 ≤4000 字）。 */
+export const zT12HistoryItem = z.object({
+  role: z.enum(['user', 'assistant']),
+  text: z.string().min(1).max(4000),
+});
+
+export const zT12Input = z.object({
+  question: z.string().min(1).max(2000),
+  history: z.array(zT12HistoryItem).max(16).default([]),
+  context: zT12Context.optional(),
+});
+
+export const zT12Output = z
+  .object({
+    answer: z.string().min(1).max(1200),
+    /** 用户可能接着问的短问题（1–3 条，每条 ≤30 字）。 */
+    suggestions: z.array(z.string().min(1).max(30)).max(3).default([]),
+    usedContext: z.boolean().default(false),
+    disputed: z.boolean().default(false),
+  })
+  .superRefine((val, ctx) => {
+    if (val.answer.trim().length === 0) {
+      ctx.addIssue({ code: 'custom', message: 'answer 不得为空白串' });
+    }
+  });
+export type T12Context = z.infer<typeof zT12Context>;
+export type T12HistoryItem = z.infer<typeof zT12HistoryItem>;
+export type T12Input = z.infer<typeof zT12Input>;
+export type T12Output = z.infer<typeof zT12Output>;
+
+/** 流式 partial → 当前累计回答（T12 的 answer 字段）。 */
+function readPartialAnswer(partial: unknown): string | undefined {
+  if (typeof partial !== 'object' || partial === null) return undefined;
+  const answer = (partial as { answer?: unknown }).answer;
+  return typeof answer === 'string' && answer.length > 0 ? answer : undefined;
+}
+
+const validateT12: OutputValidator = (_input, output) => {
+  const typedOutput = output as T12Output;
+  if (typedOutput.answer.trim().length === 0) return 'T12 answer 不得为空白串';
+  if (new Set(typedOutput.suggestions).size !== typedOutput.suggestions.length) {
+    return 'T12 suggestions 不得重复';
+  }
+  return null;
+};
+
 /* ------------------------------ 汇总契约 -------------------------------- */
 
 export interface TaskContracts {
@@ -447,6 +514,7 @@ export interface TaskContracts {
   T9: { input: T9Input; output: T9Output };
   T10: { input: T10Input; output: T10Output };
   T11: { input: T11Input; output: T11Output };
+  T12: { input: T12Input; output: T12Output };
 }
 
 export interface AnyTaskSpec {
@@ -551,6 +619,15 @@ export const TASK_SPECS: Record<LlmTaskId, AnyTaskSpec> = {
     cacheable: true,
     validateOutput: validateT11,
   },
+  T12: {
+    id: 'T12',
+    inputSchema: zT12Input,
+    outputSchema: zT12Output,
+    temperature: 0.5,
+    cacheable: false,
+    validateOutput: validateT12,
+    streamTextOf: (partial) => readPartialAnswer(partial),
+  },
 };
 
 /** 供 UI 展示的任务中文名。 */
@@ -566,6 +643,7 @@ export const TASK_LABELS: Record<LlmTaskId, string> = {
   T9: '别名判定',
   T10: '内容自检',
   T11: '方向详情',
+  T12: '随身问答',
 };
 
 /** 把 T6/T8 输出的来源草稿补上 verified:false（OUTLINE §5）。 */

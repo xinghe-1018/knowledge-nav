@@ -11,6 +11,10 @@ import { PlayerBadge } from '@/components/PlayerBadge';
 import { initializeBackend, type BackendHandle } from '@/services/backend';
 import { isOffline, subscribeOffline } from '@/services/offline';
 import { routeForEntry, useViewStackSync } from '@/lib/appNav';
+import { AssistantBall } from '@/components/assistant/AssistantBall';
+import { AssistantWindow } from '@/components/assistant/AssistantWindow';
+import { useAssistantStore } from '@/stores/assistantStore';
+import { installAssistantResponder, uninstallAssistantResponder } from '@/services/assistant/assistantGateway';
 
 const NAV: ReadonlyArray<{ to: string; label: string; icon: IconName }> = [
   { to: '/entry', label: '入口', icon: 'signpost' },
@@ -61,6 +65,25 @@ export function AppLayout() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  // 随身问答助手（M9）：Alt+Q 开关问答窗。输入框里也允许（组合键不抢单字母快捷键，§5.3）。
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== 'q') return;
+      event.preventDefault();
+      const assistant = useAssistantStore.getState();
+      assistant.setOpen(!assistant.open);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // 随身问答（M9）：把真实 T12 调用挂到 store 上；卸载时恢复内置 mock 回答器。
+  useEffect(() => {
+    installAssistantResponder();
+    return () => uninstallAssistantResponder();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -178,6 +201,10 @@ export function AppLayout() {
           <LoadingState label="正在恢复本机工作副本…" />
         )}
       </main>
+
+      {/* 随身问答助手（M9）：悬浮球 + 非模态问答窗，都 portal 到 body / fixed 定位，不占布局。 */}
+      <AssistantBall />
+      <AssistantWindow />
     </div>
   );
 }

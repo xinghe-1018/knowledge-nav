@@ -136,6 +136,22 @@
   .kn-tree-hover {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 55%, transparent);
   }
+
+  /*
+   * M11.3：悬停高亮改由「容器 data-hover-id + 节点 data-neighbour / data-hovered」驱动。
+   * 主路径是 DOM 命令式写（见 src/services/treeHoverHighlight.ts）——React 不重渲染；
+   * 这几条 CSS 让「属性在就有反馈」也成立（属性式样与类名式样取值相同，双重生效不会改变观感）。
+   * 前缀统一 .kn-tree-canvas，只作用于知识树画布。
+   */
+  .kn-tree-canvas[data-hover-id] .react-flow__node[data-hovered='1'] > div {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 55%, transparent);
+  }
+  .kn-tree-canvas[data-hover-id] .react-flow__node[data-neighbour='0'] > div:not(.opacity-30):not(.opacity-25) {
+    opacity: 0.3;
+  }
+  .kn-tree-canvas[data-hover-id] .react-flow__node-pending[data-neighbour='0'] > div:not(.opacity-30):not(.opacity-25) {
+    opacity: 0.25;
+  }
   @media (prefers-reduced-motion: reduce) {
     .kn-tree-flash { animation: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 45%, transparent); }
   }

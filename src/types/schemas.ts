@@ -449,6 +449,20 @@ export const zSettings = z.object({
   eloK: z.number().int().min(1).max(128).default(32),
   /** Elo 题目难度更新系数 K_item（OUTLINE §6.1：默认 16，设置可调）。 */
   eloKItem: z.number().int().min(1).max(64).default(16),
+  /* ---- M9 随身问答助手（OUTLINE-NEXT §4.4 / §6）---- */
+  /** 助手厂商（空 = 跟随主设置）。 */
+  assistantProvider: z.string().default(''),
+  /** 助手 Base URL（空 = 跟随）。 */
+  assistantBaseUrl: z.string().default(''),
+  /** 助手模型（空 = 跟随）。 */
+  assistantModel: z.string().default(''),
+  /** 助手单独 key（空 = 跟随；**绝不导出**）。 */
+  assistantApiKey: z.string().default(''),
+  /** 是否显示右下悬浮球。 */
+  showAssistantBall: z.boolean().default(true),
+  /* ---- M8.3 检查更新 ---- */
+  /** 启动时自动检查更新（默认关，用户开了才查）。 */
+  updateAutoCheck: z.boolean().default(false),
 });
 export type Settings = z.infer<typeof zSettings>;
 
@@ -472,8 +486,43 @@ export const zExportedSettings = z.strictObject({
   confidenceMode: z.enum(['elo', 'bkt']).default('elo'),
   eloK: z.number().int().min(1).max(128).default(32),
   eloKItem: z.number().int().min(1).max(64).default(16),
+  /**
+   * M9 助手模型选择（**不含 assistantApiKey**）。
+   * 用 optional 而不是 default：导出文件的 checksum 是对「zod 解析后对象」重算的，
+   * 给默认值会让旧导出（没有这些键）解析后多出字段 → 校验和必然对不上而被拒（同 bookmarks 的理由）。
+   */
+  assistantProvider: z.string().optional(),
+  assistantBaseUrl: z.string().optional(),
+  assistantModel: z.string().optional(),
+  showAssistantBall: z.boolean().optional(),
+  /** M8.3 启动自动检查更新（同样 optional，理由同上）。 */
+  updateAutoCheck: z.boolean().optional(),
 });
 export type ExportedSettings = z.infer<typeof zExportedSettings>;
+
+/**
+ * 随身问答会话（M9，OUTLINE-NEXT §4.5/§7）。status/error 只落 done/error 两种终态，
+ * 流式中间态永远不写库（流式期间不写，结束写一次）。
+ */
+export const zAssistantMessage = z.object({
+  id: z.string().min(1),
+  role: z.enum(['user', 'assistant']),
+  text: z.string(),
+  at: z.number().int().nonnegative(),
+  /** 这条消息产生时用户所在页面的节点（可空）。 */
+  nodeId: z.string().optional(),
+  /** 这条消息产生时用户所在路由（可空）。 */
+  route: z.string().optional(),
+  /** 回答用的模型名（可空；旧数据没有）。 */
+  model: z.string().optional(),
+  usedContext: z.boolean().optional(),
+  disputed: z.boolean().optional(),
+  suggestions: z.array(z.string()).optional(),
+  /** 只允许终态：done / error（streaming 不落库）。 */
+  status: z.enum(['done', 'error']).optional(),
+  error: z.string().optional(),
+});
+export type AssistantMessageRecord = z.infer<typeof zAssistantMessage>;
 
 export const zExportBundle = z.object({
   schemaVersion: z.literal(1),
@@ -498,6 +547,12 @@ export const zExportBundle = z.object({
    * 内部「覆盖前备份」仍写这个键，回滚才完整。
    */
   settings: zExportedSettings.optional(),
+  /**
+   * 随身问答历史（M9）。同样 **optional 而不是 default([])**：旧导出没有这个键，
+   * 给默认值会让解析后对象多出空数组，checksum 重算必然对不上（理由同 bookmarks）。
+   * 空清单时不写这个键。
+   */
+  assistant: z.array(zAssistantMessage).optional(),
   /**
    * 想学书签（m09891）。**optional 而不是 default([])**：checksum 是对 zod 解析后的对象重算的，
    * 若给默认值，旧导出文件（没有这个字段）解析后会多出 bookmarks:[]，校验和必然对不上而被拒。

@@ -28,6 +28,24 @@ export interface SimilarNode {
   distance: number;
 }
 
+/**
+ * 相似度检索的**原始值**候选（M11.4）：worker 只能收可 structuredClone 的纯数据，
+ * 不能收 ConceptNode 之外的类实例，也不会把整批节点搬过去，只搬 label 相关的三样。
+ */
+export interface SimilarCandidate {
+  id: string;
+  label: string;
+  aliases?: readonly string[];
+  /** 可选：调用方已有归一化键时直接给（省一次 canonicalKeyOf）。 */
+  canonicalKey?: string;
+}
+
+/** 相似度命中的纯数据形状（与 SimilarNode 同序同值，只去掉节点对象）。 */
+export interface SimilarHit {
+  id: string;
+  distance: number;
+}
+
 /** 默认编辑距离阈值：2 以内才认为是「可能同一个概念」的候选。 */
 export const DEFAULT_MAX_DISTANCE = 2;
 /** 默认最多返回 5 条（够人工判断，不刷屏）。 */
@@ -49,30 +67,56 @@ export function findSimilarNodes(
   nodes: readonly ConceptNode[],
   opts: { maxDistance?: number; limit?: number } = {},
 ): SimilarNode[] {
+  const hits = findSimilarLabels(
+    label,
+    nodes.map((node) => ({ id: node.id, label: node.label, aliases: node.aliases, canonicalKey: node.canonicalKey })),
+    opts,
+  );
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const results: SimilarNode[] = [];
+  for (const hit of hits) {
+    const node = byId.get(hit.id);
+    if (node !== undefined) results.push({ node, distance: hit.distance });
+  }
+  return results;
+}
+
+/**
+ * 相似度检索的**纯数据**版本（M11.4）：入参与产物都只有原始值，
+ * 因此可以在 Web Worker 里跑，也能直接进 postMessage。
+ * 判据与 findSimilarNodes 完全一致（后者就是它的节点版包装）：
+ * 同 canonicalKey → 0；否则 label/aliases 归一化后的最小编辑距离；距离 ≤ maxDistance，
+ * 按距离升序、同距按 label 字典序（输入顺序稳定）。
+ */
+export function findSimilarLabels(
+  label: string,
+  candidates: readonly SimilarCandidate[],
+  opts: { maxDistance?: number; limit?: number } = {},
+): SimilarHit[] {
   const maxDistance = opts.maxDistance ?? DEFAULT_MAX_DISTANCE;
   const limit = opts.limit ?? DEFAULT_LIMIT;
   if (limit <= 0) return [];
   const key = canonicalKeyOf(label);
-  const results: SimilarNode[] = [];
-  for (const node of nodes) {
-    let best = node.canonicalKey === key ? 0 : Number.POSITIVE_INFINITY;
+  const scored: Array<{ id: string; label: string; distance: number }> = [];
+  for (const candidate of candidates) {
+    const candidateKey = candidate.canonicalKey ?? canonicalKeyOf(candidate.label);
+    let best = candidateKey === key ? 0 : Number.POSITIVE_INFINITY;
     if (best !== 0) {
-      const candidates = [node.label, ...node.aliases];
-      for (const candidate of candidates) {
-        const distance = levenshteinDistance(key, canonicalKeyOf(candidate));
+      for (const value of [candidate.label, ...(candidate.aliases ?? [])]) {
+        const distance = levenshteinDistance(key, canonicalKeyOf(value));
         if (distance < best) best = distance;
         if (best === 0) break;
       }
     }
-    if (best <= maxDistance) results.push({ node, distance: best });
+    if (best <= maxDistance) scored.push({ id: candidate.id, label: candidate.label, distance: best });
   }
-  results.sort((a, b) => {
+  scored.sort((a, b) => {
     if (a.distance !== b.distance) return a.distance - b.distance;
-    if (a.node.label < b.node.label) return -1;
-    if (a.node.label > b.node.label) return 1;
+    if (a.label < b.label) return -1;
+    if (a.label > b.label) return 1;
     return 0;
   });
-  return results.slice(0, limit);
+  return scored.slice(0, limit).map(({ id, distance }) => ({ id, distance }));
 }
 
 /**
@@ -98,6 +142,65 @@ function clampBatchSize(batchSize: number | undefined): number {
   return Math.min(MAX_T9_BATCH_SIZE, Math.max(1, Math.floor(batchSize)));
 }
 
+/** T9 单条判定的原始形态：既区分「是别名」与「不是别名」，也保留「拿不准」。 */
+export interface AliasVerdict {
+  newLabel: string;
+  /** 判为别名时给现有节点的 canonicalKey；null = 新概念。 */
+  target: string | null;
+  /** true = 模型确定（target 非空即别名，target 为 null 即确定不是）；false = 拿不准。 */
+  certain: boolean;
+  /**
+   * 模型给了 target，但那个键不在这批 existingNodes 里（编造/过期），已被降级为 null。
+   * 调用方据此区分「模型确定不是别名」与「模型说错了目标」——后者不能当确定判定缓存下来。
+   */
+  targetRejected: boolean;
+}
+
+/**
+ * 调 T9 拿每个 label 的原始判定（M7.3：判决缓存需要区分「确定不是」与「拿不准」，
+ * Map 形态丢掉了这个区别，所以单独暴露这一层）。
+ * - 每批 ≤50 个 label，顺序调用（T9 不缓存，批量只为控制 prompt 体积）；
+ * - 防模型编造：existingCanonicalKey 必须是这次真的传进 existingNodes 的键，否则降为 null；
+ * - 没有任何新 label / 现有节点时返回空数组（调用方据此保持独立节点）。
+ */
+export async function queryAliasVerdicts(
+  input: { gateway: LlmGateway; newLabels: string[]; nodes: readonly ConceptNode[] },
+  opts: { batchSize?: number } = {},
+): Promise<AliasVerdict[]> {
+  const labels: string[] = [];
+  const seenLabels = new Set<string>();
+  for (const raw of input.newLabels) {
+    const label = raw.trim();
+    if (label.length === 0 || seenLabels.has(label)) continue;
+    seenLabels.add(label);
+    labels.push(label);
+  }
+  if (labels.length === 0 || input.nodes.length === 0) return [];
+
+  // 取插入序尾部（最近加入）的 200 个，避免 >200 节点时最新概念被排除、漏判别名（审计 MAJOR-3）
+  const existingNodes = input.nodes.slice(-MAX_T9_EXISTING_NODES).map(toExistingNodeSummary);
+  const knownKeys = new Set(existingNodes.map((node) => node.canonicalKey));
+  const batchSize = clampBatchSize(opts.batchSize);
+  const verdicts: AliasVerdict[] = [];
+
+  for (let start = 0; start < labels.length; start += batchSize) {
+    const batch = labels.slice(start, start + batchSize);
+    const result = await input.gateway.run('T9', { newLabels: batch, existingNodes });
+    for (const alias of result.output.aliases) {
+      const target = alias.existingCanonicalKey;
+      // 防模型编造：目标键必须是这次真的传进 existingNodes 的键，否则宁可不合并。
+      const safeTarget = target !== null && knownKeys.has(target) ? target : null;
+      verdicts.push({
+        newLabel: alias.newLabel,
+        target: safeTarget,
+        certain: alias.certain === true,
+        targetRejected: target !== null && safeTarget === null,
+      });
+    }
+  }
+  return verdicts;
+}
+
 /**
  * 调 T9 判定新 label 是否为现有概念的别名，返回 newLabel → existingCanonicalKey 的映射。
  * - 每批 ≤50 个 label，顺序调用（T9 不缓存，批量只为控制 prompt 体积）；
@@ -109,32 +212,8 @@ export async function resolveAliasesWithT9(
   opts: { batchSize?: number } = {},
 ): Promise<Map<string, string>> {
   const aliases = new Map<string, string>();
-  const labels: string[] = [];
-  const seenLabels = new Set<string>();
-  for (const raw of input.newLabels) {
-    const label = raw.trim();
-    if (label.length === 0 || seenLabels.has(label)) continue;
-    seenLabels.add(label);
-    labels.push(label);
-  }
-  if (labels.length === 0 || input.nodes.length === 0) return aliases;
-
-  // 取插入序尾部（最近加入）的 200 个，避免 >200 节点时最新概念被排除、漏判别名（审计 MAJOR-3）
-  const existingNodes = input.nodes.slice(-MAX_T9_EXISTING_NODES).map(toExistingNodeSummary);
-  const knownKeys = new Set(existingNodes.map((node) => node.canonicalKey));
-  const batchSize = clampBatchSize(opts.batchSize);
-
-  for (let start = 0; start < labels.length; start += batchSize) {
-    const batch = labels.slice(start, start + batchSize);
-    const result = await input.gateway.run('T9', { newLabels: batch, existingNodes });
-    for (const alias of result.output.aliases) {
-      if (alias.certain !== true) continue;
-      const target = alias.existingCanonicalKey;
-      if (target === null) continue;
-      // 防模型编造：目标键必须是这次真的传进 existingNodes 的键，否则宁可不合并。
-      if (!knownKeys.has(target)) continue;
-      aliases.set(alias.newLabel, target);
-    }
+  for (const verdict of await queryAliasVerdicts(input, opts)) {
+    if (verdict.certain && verdict.target !== null) aliases.set(verdict.newLabel, verdict.target);
   }
   return aliases;
 }

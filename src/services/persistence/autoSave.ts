@@ -13,6 +13,7 @@
  * 也不做冲突解决——冲突只发生在显式导入（mergeEngine）。
  */
 import { cognitionSnapshot, useCognitionStore } from '@/stores/cognitionStore';
+import { useAssistantStore, toAssistantRecords } from '@/stores/assistantStore';
 import { useBookmarkStore } from '@/stores/bookmarkStore';
 import { getSettings, useSettingsStore } from '@/stores/settingsStore';
 import { useViewStore } from '@/stores/viewStore';
@@ -85,6 +86,8 @@ async function persistWorkspace(target: KnowledgeNavDb): Promise<void> {
     settings,
     useViewStore.getState().stack,
     useBookmarkStore.getState().bookmarks,
+    // 随身问答历史（M9）：流式中间态在 store 里就被 toAssistantRecords 滤掉，库里只会出现 done/error
+    toAssistantRecords(useAssistantStore.getState().messages),
   );
 }
 
@@ -145,6 +148,12 @@ export function startAutoSave(options: AutoSaveOptions = {}): () => void {
       writeSettingsMirror();
       schedule();
     }),
+    useAssistantStore.subscribe((state, previous) => {
+      // 流式期间不写库（§4.6）：delta 只改内存，等 busy 落回 false 的那次变更再整体写一次。
+      if (state.messages === previous.messages) return;
+      if (state.busy) return;
+      schedule();
+    }),
   ];
 
   return () => {
@@ -171,7 +180,8 @@ function hasWorkspaceContent(workspace: WorkspaceSnapshot): boolean {
     Object.keys(snapshot.quizSessions).length > 0 ||
     snapshot.selfReports.length > 0 ||
     viewStack.length > 0 ||
-    workspace.bookmarks.length > 0
+    workspace.bookmarks.length > 0 ||
+    workspace.assistantMessages.length > 0
   );
 }
 
@@ -200,6 +210,8 @@ export async function restoreWorkspace(
       .filter((result) => result.success)
       .map((result) => result.data);
     useBookmarkStore.getState().hydrate(bookmarks);
+    // 问答历史（M9）：hydrate 内部逐条 safeParse，坏行丢掉，不让一条脏数据毁掉启动恢复
+    useAssistantStore.getState().hydrate(workspace.assistantMessages);
   }
   if (workspace.settings !== undefined) {
     useSettingsStore.getState().update(workspace.settings);

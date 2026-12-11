@@ -33,8 +33,11 @@ export function GenealogyDrawer({ open, onClose, nodeId }: { open: boolean; onCl
   const nodes = useCognitionStore((s) => s.nodes);
   const edges = useCognitionStore((s) => s.edges);
   const states = useCognitionStore((s) => s.states);
+  const batches = useCognitionStore((s) => s.batches);
 
-  const stats = useMemo(() => buildKnowledgeTree({ nodes, edges, states }).stats, [nodes, edges, states]);
+  // M11.2 起 buildKnowledgeTree 不再自己读 store（要能进 Worker），候选批显式传进来，
+  // 这样「未看的延伸」统计口径与知识树页完全一致。
+  const stats = useMemo(() => buildKnowledgeTree({ nodes, edges, states, batches }).stats, [nodes, edges, states, batches]);
   const node = nodeId === undefined ? undefined : nodes[nodeId];
   const state = nodeId === undefined ? undefined : states[nodeId];
   const counts = ORDER.map((m) => ({ m, n: Object.values(states).filter((s) => s.mastery === m).length }));

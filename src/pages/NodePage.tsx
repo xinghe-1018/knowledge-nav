@@ -14,6 +14,10 @@ import { DifficultyMeter } from '@/components/ui/DifficultyMeter';
 import { DIFFICULTY_META, nodeDepthOf, resolveNodeDifficulty } from '@/services/difficulty';
 import { collectQuizGaps } from '@/services/quizPortrait';
 import { TermPopover } from '@/components/TermPopover';
+import { ContextMenu } from '@/components/floating/ContextMenu';
+import { FloatingDetailWindow, type FloatingDetailSpec } from '@/components/floating/FloatingDetailWindow';
+import { capWindows } from '@/components/floating/geometry';
+import { resolveConceptNodeWithAliases } from '@/services/identity';
 import { ExampleCallout, ExamplePlaceholder } from '@/components/ExampleCallout';
 import { GenealogyDrawer } from '@/components/GenealogyDrawer';
 import { useCognitionStore } from '@/stores/cognitionStore';
@@ -27,12 +31,11 @@ import { buildSubjectIndex } from '@/services/subjects';
 import { stripDuplicateHeading, stripExampleSection } from '@/services/markup';
 import { generateCandidateBatch } from '@/services/candidateEngine';
 import { openCandidatePage } from '@/services/candidateSelection';
-import { linkChildToParent } from '@/services/hierarchy';
 import { toggleCandidateBookmark, toggleKeywordBookmark, toggleNodeBookmark } from '@/services/bookmarks';
 import { ensureNodeContent, isMockContent } from '@/services/nodeContent';
 import { recordCorrection, recordNodeOpen, recordNodeStudied, setUserMark } from '@/services/genealogy';
 import { openNodeContent, openTermDetail, openTree, saveScrollTop, trailEntries } from '@/services/viewNavigator';
-import { resolveOrCreateConceptNode } from '@/services/measurement';
+import { openKeyword } from '@/services/keywordNav';
 import type { CandidateBatch, CandidateItem, Confidence, NodeContent, UserNodeState, ViewStackEntry, ViewType } from '@/types';
 
 const CONF_TONE: Record<Confidence, 'success' | 'warning' | 'danger'> = { high: 'success', medium: 'warning', low: 'danger' };
@@ -104,12 +107,23 @@ export function NodePage() {
   const [refreshTick, setRefreshTick] = useState(0);
 
   const [termKey, setTermKey] = useState<string | null>(null);
+  /** 右键菜单（M8.1）：术语/关键词胶囊各一套菜单，锚点是鼠标位置。 */
+  const [termMenu, setTermMenu] = useState<{ x: number; y: number; termKey: string } | null>(null);
+  const [kwMenu, setKwMenu] = useState<{ x: number; y: number; key: string; text?: string } | null>(null);
+  /** 悬浮详细窗（M8.1）：最多 3 个，不导航不压栈。 */
+  const [details, setDetails] = useState<Array<{ key: string; spec: FloatingDetailSpec }>>([]);
   const [drawer, setDrawer] = useState(false);
   const [correctionOpen, setCorrectionOpen] = useState(false);
   const [correctionText, setCorrectionText] = useState('');
   const [markBusy, setMarkBusy] = useState(false);
   /** 书签动作的回执（收藏/取消/重开），显示在顶栏下方。 */
   const [bookmarkNote, setBookmarkNote] = useState<string | null>(null);
+  /** M7.1：点正文关键词时的忙碌键与失败提示（以前点了没反应/掉进未知节点页）。 */
+  const [kwOpening, setKwOpening] = useState<string | null>(null);
+  const [kwError, setKwError] = useState<string | null>(null);
+  /** M7.1：未知节点页「仍然学这个关键词」的忙碌与失败提示。 */
+  const [unknownBusy, setUnknownBusy] = useState(false);
+  const [unknownError, setUnknownError] = useState<string | null>(null);
   const bookmarks = useBookmarkStore((s) => s.bookmarks);
   const bookmarkPending = pendingCount(bookmarks);
 
@@ -265,13 +279,90 @@ export function NodePage() {
     }
   };
 
-  const openKw = (key: string, displayText?: string) => {
-    const newId = resolveOrCreateConceptNode({ canonicalKey: key, label: displayText ?? key });
-    // 正文里点关键词 = 从当前节点往下钻：必须记下父子关系，否则知识树里这些节点会变成互不相干的根
-    // （2026-12-08 用户 m02962「没有先后顺序」的直接原因，见 OUTLINE §12.am）。
-    if (nodeId !== undefined) linkChildToParent(nodeId, newId);
-    openNodeContent(newId);
-    navigate('/node/' + encodeURIComponent(newId));
+  /**
+   * 正文里点关键词 = 从当前节点往下钻（M7.1）：
+   * openKeyword 内部做「确定性归一 + 别名判定 → 复用或新建 → 连父边 → 压栈」，
+   * 必须记下父子关系，否则知识树里这些节点会变成互不相干的根
+   * （2026-12-08 用户 m02962「没有先后顺序」的直接原因，见 OUTLINE §12.am）。
+   * 失败不再静默：给出可读提示，不让用户以为点了没反应。
+   */
+  const openKw = async (key: string, displayText?: string) => {
+    if (kwOpening !== null) return;
+    setKwOpening(key);
+    setKwError(null);
+    try {
+      const result = await openKeyword({
+        key,
+        ...(displayText === undefined ? {} : { displayText }),
+        ...(nodeId === undefined ? {} : { parentNodeId: nodeId }),
+      });
+      navigate('/node/' + encodeURIComponent(result.nodeId));
+    } catch (caught) {
+      setKwError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setKwOpening(null);
+    }
+  };
+
+  /** 开一个悬浮详细窗（M8.1）：同一目标只留一个窗，最多 3 个（旧的自动关）。 */
+  const openDetail = (spec: FloatingDetailSpec) => {
+    const key = spec.kind === 'term' ? 'term:' + spec.termKey : 'node:' + spec.nodeId;
+    setDetails((list) => capWindows([...list.filter((item) => item.key !== key), { key, spec }]));
+  };
+  const closeDetail = (key: string) => setDetails((list) => list.filter((item) => item.key !== key));
+
+  /** 术语「悬浮详细」：T8 详情，不压栈、不导航（H9 只对点击「详细」生效）。 */
+  const openTermWindow = (key: string) => {
+    if (nodeId !== undefined) useCognitionStore.getState().recordTermOpen(nodeId, key);
+    openDetail({ kind: 'term', termKey: key, label: key, context: node?.label ?? '知识导航' });
+  };
+
+  /** 关键词「悬浮详细」：先复用/建点（不连父边、不进栈），再开窗。 */
+  const openKwWindow = async (key: string, displayText?: string) => {
+    try {
+      const result = await resolveConceptNodeWithAliases({
+        label: displayText?.trim() || key,
+        granularity: 2,
+        ...(nodeId === undefined ? {} : { parentNodeId: nodeId }),
+      });
+      const label = useCognitionStore.getState().nodes[result.nodeId]?.label ?? (displayText ?? key);
+      openDetail({ kind: 'concept', nodeId: result.nodeId, label });
+    } catch (caught) {
+      setKwError(caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+
+  /** 右键菜单里的「复制」：剪贴板权限可能被拒，失败也给回执，不静默。 */
+  const copyLabel = async (label: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(label);
+      setBookmarkNote('已复制' + what + '「' + label + '」');
+    } catch {
+      setBookmarkNote('复制失败：浏览器没给剪贴板权限，可以手动选中复制。');
+    }
+  };
+
+  /**
+   * 未知节点页的唯一建点入口（M7.1④）：不在路由加载时自动建点（乱码/错链不该污染谱系），
+   * 只有用户明确点了「仍然学这个关键词」才复用或新建，然后进入内容页。
+   */
+  const startUnknownKeyword = async () => {
+    if (unknownBusy) return;
+    const label = routeKey.trim();
+    if (label.length === 0) {
+      setUnknownError('这个链接里没有关键词，回入口重新开始吧。');
+      return;
+    }
+    setUnknownBusy(true);
+    setUnknownError(null);
+    try {
+      const result = await openKeyword({ key: routeKey, displayText: routeKey });
+      navigate('/node/' + encodeURIComponent(result.nodeId));
+    } catch (caught) {
+      setUnknownError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setUnknownBusy(false);
+    }
   };
 
   /** 候选卡上的书签：不建节点、不烧 token（H4），只把候选信息 + 收藏位置存起来。 */
@@ -353,9 +444,19 @@ export function NodePage() {
         <EmptyState
           icon="search"
           title="没有找到这个节点"
-          description={'节点「' + routeKey + '」不在当前工作副本里。可以从入口重新开始，或在知识树里找已有概念。'}
-          action={<div className="flex gap-2"><Button variant="primary" onClick={() => navigate('/entry')}>回入口</Button><Button variant="secondary" onClick={() => navigate('/tree')}>看知识树</Button></div>}
+          description={'节点「' + routeKey + '」不在当前工作副本里。也可以直接把这个关键词当成新起点——只建这一个点，不会污染已有谱系。'}
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button variant="primary" loading={unknownBusy} onClick={() => void startUnknownKeyword()}>仍然学这个关键词</Button>
+              <Button variant="secondary" onClick={back}>返回上一站</Button>
+              <Button variant="ghost" onClick={() => navigate('/entry')}>回入口</Button>
+              <Button variant="ghost" onClick={() => navigate('/tree')}>看知识树</Button>
+            </div>
+          }
         />
+        {unknownError !== null ? (
+          <p className="mt-3 text-center text-sm text-warning" role="alert">{unknownError}</p>
+        ) : null}
         <GenealogyDrawer open={drawer} onClose={() => setDrawer(false)} />
       </div>
     );
@@ -458,6 +559,21 @@ export function NodePage() {
         </p>
       ) : null}
 
+      {/* M7.1：点关键词时的进行中/失败提示——以前失败会静默（点了没反应，或跳进未知节点页）。 */}
+      {kwOpening !== null ? (
+        <p className="mb-4 flex items-center gap-2 text-[13px] text-muted" role="status">
+          <Icon name="loader" size={14} className="animate-spin" />
+          正在打开「{kwOpening}」…
+        </p>
+      ) : null}
+      {kwError !== null ? (
+        <p className="mb-4 flex items-start gap-2 rounded-md border border-warning/30 bg-warning-soft px-3.5 py-2 text-[13px] leading-5 text-warning" role="alert">
+          <Icon name="alert" size={14} className="mt-0.5 shrink-0" />
+          <span className="min-w-0 flex-1">这个关键词没打开：{kwError}</span>
+          <button type="button" className="shrink-0 rounded px-1 text-muted hover:text-ink" onClick={() => setKwError(null)}>知道了</button>
+        </p>
+      ) : null}
+
       {/* 骨架只给「压根没有正文可看」的情况；已有正文时重新生成不铺骨架，
           否则页面上会同时出现上面一片骨架 + 下面已经加载好的正文（m08594） */}
       {shouldShowContentSkeleton({ hasContent: content !== null, contentLoading, streamingLength: streaming.length }) ? (
@@ -509,6 +625,8 @@ export function NodePage() {
                   setTermKey(key);
                 }}
                 onKwClick={openKw}
+                onTermContextMenu={(key, x, y) => setTermMenu({ x, y, termKey: key })}
+                onKwContextMenu={(key, text, x, y) => setKwMenu({ x, y, key, ...(text === undefined ? {} : { text }) })}
               />
             ) : streamingNow ? (
               <ExamplePlaceholder />
@@ -524,6 +642,9 @@ export function NodePage() {
               }}
               onKwClick={openKw}
               onKwBookmark={bookmarkKw}
+              onTermContextMenu={(key, x, y) => setTermMenu({ x, y, termKey: key })}
+              onKwContextMenu={(key, text, x, y) => setKwMenu({ x, y, key, ...(text === undefined ? {} : { text }) })}
+              parentNodeId={nodeId}
               className="mt-4"
             />
 
@@ -674,6 +795,84 @@ export function NodePage() {
         </div>
       ) : null}
 
+      {termMenu !== null ? (
+        <ContextMenu
+          x={termMenu.x}
+          y={termMenu.y}
+          onClose={() => setTermMenu(null)}
+          items={[
+            {
+              id: 'brief',
+              label: '看简介',
+              icon: 'book',
+              onSelect: () => {
+                if (nodeId !== undefined) useCognitionStore.getState().recordTermOpen(nodeId, termMenu.termKey);
+                setTermKey(termMenu.termKey);
+              },
+            },
+            { id: 'detail', label: '悬浮详细', icon: 'layers', onSelect: () => openTermWindow(termMenu.termKey) },
+            {
+              id: 'open',
+              label: '在新页打开',
+              icon: 'external',
+              onSelect: () => {
+                openTermDetail(termMenu.termKey, termMenu.termKey, node.id);
+                navigate('/term/' + encodeURIComponent(termMenu.termKey) + '?node=' + encodeURIComponent(node.id));
+              },
+            },
+            {
+              id: 'bookmark',
+              label: isBookmarked(bookmarks, termMenu.termKey) ? '取消收藏' : '收藏',
+              icon: 'bookmark-plus',
+              onSelect: () => {
+                const result = toggleKeywordBookmark(termMenu.termKey, termMenu.termKey);
+                setBookmarkNote(result.added ? '已收藏「' + termMenu.termKey + '」' : '已取消收藏「' + termMenu.termKey + '」');
+              },
+            },
+            { id: 'copy', label: '复制术语', icon: 'copy', onSelect: () => { void copyLabel(termMenu.termKey, '术语'); } },
+          ]}
+        />
+      ) : null}
+      {kwMenu !== null ? (
+        <ContextMenu
+          x={kwMenu.x}
+          y={kwMenu.y}
+          onClose={() => setKwMenu(null)}
+          items={[
+            { id: 'preview', label: '悬浮详细', icon: 'layers', onSelect: () => { void openKwWindow(kwMenu.key, kwMenu.text); } },
+            { id: 'open', label: '进入学习', icon: 'chevron-right', onSelect: () => { void openKw(kwMenu.key, kwMenu.text); } },
+            {
+              id: 'bookmark',
+              label: isBookmarked(bookmarks, kwMenu.key) ? '取消收藏' : '收藏',
+              icon: 'bookmark-plus',
+              onSelect: () => {
+                const result = toggleKeywordBookmark(kwMenu.key, kwMenu.text);
+                setBookmarkNote(result.added ? '已收藏「' + (kwMenu.text ?? kwMenu.key) + '」' : '已取消收藏「' + (kwMenu.text ?? kwMenu.key) + '」');
+              },
+            },
+            { id: 'copy', label: '复制关键词', icon: 'copy', onSelect: () => { void copyLabel(kwMenu.text ?? kwMenu.key, '关键词'); } },
+          ]}
+        />
+      ) : null}
+      {details.map((item) => (
+        <FloatingDetailWindow
+          key={item.key}
+          spec={item.spec}
+          stackIndex={details.indexOf(item)}
+          onClose={() => closeDetail(item.key)}
+          onOpenPage={(spec) => {
+            if (spec.kind === 'term') {
+              openTermDetail(spec.termKey, spec.termKey, node.id);
+              navigate('/term/' + encodeURIComponent(spec.termKey) + '?node=' + encodeURIComponent(node.id));
+            } else {
+              openNodeContent(spec.nodeId);
+              navigate('/node/' + encodeURIComponent(spec.nodeId));
+            }
+          }}
+          onOpenTerm={(key, context) => openDetail({ kind: 'term', termKey: key, label: key, context })}
+          onOpenConcept={(_canonicalKey, label) => { void resolveConceptNodeWithAliases({ label, granularity: 2 }).then((result) => openDetail({ kind: 'concept', nodeId: result.nodeId, label })); }}
+        />
+      ))}
       {termKey ? (
         <TermPopover
           termKey={termKey}

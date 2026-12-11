@@ -41,11 +41,13 @@ export function ExamplePlaceholder() {
 }
 
 export function ExampleCallout({
-  example, onTermClick, onKwClick,
+  example, onTermClick, onKwClick, onTermContextMenu, onKwContextMenu,
 }: {
   example: ContentExample;
   onTermClick?: (termKey: string) => void;
   onKwClick?: (canonicalKey: string, displayText?: string) => void;
+  onTermContextMenu?: (termKey: string, x: number, y: number) => void;
+  onKwContextMenu?: (canonicalKey: string, displayText: string | undefined, x: number, y: number) => void;
 }) {
   const meta = EXAMPLE_META[example.kind];
   return (
@@ -64,6 +66,8 @@ export function ExampleCallout({
         content={example.body}
         onTermClick={onTermClick}
         onKwClick={onKwClick}
+        {...(onTermContextMenu === undefined ? {} : { onTermContextMenu })}
+        {...(onKwContextMenu === undefined ? {} : { onKwContextMenu })}
         className="mt-1 text-sm leading-6 text-ink-soft"
       />
     </section>

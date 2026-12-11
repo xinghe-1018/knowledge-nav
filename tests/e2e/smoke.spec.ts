@@ -61,6 +61,20 @@ async function answerUntilReport(page: Page): Promise<void> {
   }
 }
 
+/** 设置页分组（M8.2）：默认「模型」不写 hash；其它分组写 #learn / #data / #cost / #about。 */
+type SettingsTab = 'model' | 'learn' | 'data' | 'cost' | 'about';
+const SETTINGS_TAB_LABEL: Record<SettingsTab, string> = {
+  model: '模型', learn: '学习', data: '数据', cost: '成本', about: '关于',
+};
+async function gotoSettingsTab(page: Page, tab: SettingsTab): Promise<void> {
+  await page.goto('/settings');
+  const button = page.getByRole('tab', { name: SETTINGS_TAB_LABEL[tab] });
+  if (!(await button.getAttribute('aria-selected')) || (await button.getAttribute('aria-selected')) !== 'true') {
+    await button.click();
+  }
+  await expect(button).toHaveAttribute('aria-selected', 'true');
+}
+
 test.describe('路由与外壳', () => {
   test('根路径重定向到 /entry', async ({ page }) => {
     await page.goto('/');
@@ -224,7 +238,7 @@ test.describe('快速整页导航不丢工作副本（write-through 回归）', 
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.getByText('继续探索')).toBeVisible();
 
-    await page.goto('/settings');
+    await gotoSettingsTab(page, 'learn');
     await page.getByLabel('主题').selectOption('dark');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await page.goto('/entry');
@@ -465,10 +479,12 @@ test.describe('术语详细页（H9 压栈视图）', () => {
 
 test.describe('设置 / 导出 / 导入（M4）', () => {
   test('学习参数与 mock 开关可用', async ({ page }) => {
-    await page.goto('/settings');
-    await expect(page.getByRole('switch', { name: 'mock 模式' })).toHaveAttribute('aria-checked', 'true');
+    await gotoSettingsTab(page, 'learn');
     await expect(page.getByLabel('每批候选数')).toHaveValue('5');
     await expect(page.getByLabel('方向细分深度上限')).toHaveValue('3');
+    // M8.2：置信度算法/Elo 系数/token 预算都折进「高级参数」，展开后才能改
+    const advanced = page.locator('details').filter({ hasText: '高级参数' }).first();
+    await advanced.locator('summary').click();
     await expect(page.getByLabel('置信度算法')).toHaveValue('elo');
     await page.getByLabel('置信度算法').selectOption('bkt');
     await expect(page.getByLabel('置信度算法')).toHaveValue('bkt');
@@ -480,6 +496,9 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
     await page.getByLabel('主题').selectOption('light');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
+    // M8.2：mock 开关随「模型」分组走（旧版四张卡全展开时不分组）
+    await gotoSettingsTab(page, 'model');
+    await expect(page.getByRole('switch', { name: 'mock 模式' })).toHaveAttribute('aria-checked', 'true');
   });
 
   test('厂商预设：openai 预填端点/模型，custom 保留当前值并可手改（刷新后恢复）', async ({ page }) => {
@@ -553,7 +572,7 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
       }) as typeof URL.createObjectURL;
     });
 
-    await page.goto('/settings');
+    await gotoSettingsTab(page, 'data');
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('button', { name: '导出', exact: true }).click(),
@@ -586,7 +605,7 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
   });
 
   test('默认保存位置可查看/更改，生成内容可导出到该位置（m03170）', async ({ page }) => {
-    await page.goto('/settings');
+    await gotoSettingsTab(page, 'data');
     await expect(page.getByText('默认保存位置')).toBeVisible();
     await expect(page.getByText('浏览器下载目录').first()).toBeVisible();
 
@@ -596,6 +615,7 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
     expect((await chooseFolder.count()) + (await unsupported.count())).toBeGreaterThan(0);
 
     // 未设默认文件夹时，导出生成内容仍走浏览器下载（降级路径不能坏）
+    await gotoSettingsTab(page, 'cost');
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('button', { name: '导出生成内容' }).click(),
@@ -607,7 +627,7 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
   });
 
   test('清空工作副本需两次确认', async ({ page }) => {
-    await page.goto('/settings');
+    await gotoSettingsTab(page, 'data');
     await page.getByRole('button', { name: '清空工作副本' }).click();
     await expect(page.getByRole('dialog', { name: '清空确认' })).toBeVisible();
     await expect(page.getByText('清空工作副本？')).toBeVisible();
@@ -660,7 +680,12 @@ test.describe('正文标记导航（H8 / H10）', () => {
     const relatedChips = page.locator('aside button').filter({ hasNotText: '作为关键词下钻' });
     test.skip((await relatedChips.count()) === 0, 'mock 正文没有标记其它术语');
     const nextTerm = (await relatedChips.first().innerText()).trim();
+    // M7.2：点术语先出简介弹窗（不压栈），「详细」才进新术语页
     await relatedChips.first().click();
+    const brief = page.getByRole('dialog', { name: '术语简介：' + nextTerm });
+    await expect(brief).toBeVisible();
+    await expect(page.locator('main h1').first()).toContainText('算法');
+    await brief.getByRole('button', { name: '详细' }).click();
     await expect(page.locator('main h1').first()).toContainText(nextTerm);
     // 第二站：按钮改成「返回上一个术语：<上一站>」，并且真的能回到上一个术语
     await expect(page.getByRole('button', { name: '返回上一个术语：算法' })).toBeVisible();
@@ -1841,7 +1866,7 @@ test.describe('知识树悬停高亮（m10313）', () => {
 
 test.describe('暗色主题与卡片硬投影（m10350）', () => {
   test('主题名对得上像素；暗色下卡片硬投影不再是亮色纸边', async ({ page }) => {
-    await page.goto('/settings');
+    await gotoSettingsTab(page, 'learn');
     const themeSelect = page.locator('#theme');
     await expect(themeSelect.locator('option[value="light"]')).toHaveText(/暖纸/);
     await expect(themeSelect.locator('option[value="dark"]')).toHaveText(/夜营/);
@@ -1953,5 +1978,303 @@ test.describe('入口换一批（M10.4）', () => {
     await expect(subLabel).toHaveText('子方向 · 第 2 批');
     expect((await subChips.allInnerTexts()).map((text) => text.trim())).toEqual(second);
     expect(first).not.toEqual([]);
+  });
+});
+
+
+/* ==================================================================== */
+/* M7 / M8 / M9（OUTLINE-NEXT + M10 之后的批次）：新批次专项 e2e        */
+/* ==================================================================== */
+
+test.describe('设置页分组与检查更新（M8.2 / M8.3）', () => {
+  test('五个分组 tab：默认模型、hash 深链、键盘切换、高级参数折叠', async ({ page }) => {
+    await page.goto('/settings');
+    await expect(page).toHaveURL(/\/settings$/);
+
+    const tablist = page.getByRole('tablist', { name: '设置分组' });
+    await expect(tablist.getByRole('tab')).toHaveCount(5);
+    for (const label of ['模型', '学习', '数据', '成本', '关于']) {
+      await expect(tablist.getByRole('tab', { name: label, exact: true })).toBeVisible();
+    }
+    // 默认「模型」：不写 hash，面板里有密钥输入
+    await expect(tablist.getByRole('tab', { name: '模型', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tabpanel')).toHaveAttribute('id', 'panel-model');
+    await expect(page.getByLabel('API Key', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Base URL', { exact: true })).toBeVisible();
+
+    // 深链 #data：直接落到数据分组
+    await page.goto('/settings#data');
+    await expect(page.getByRole('tab', { name: '数据', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tabpanel')).toHaveAttribute('id', 'panel-data');
+    await expect(page.getByRole('button', { name: '导出', exact: true })).toBeVisible();
+
+    // 键盘 →：数据 → 成本，hash 同步
+    await page.getByRole('tab', { name: '数据', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('tab', { name: '成本', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(/#cost$/);
+
+    // Home / End：首尾
+    await page.keyboard.press('End');
+    await expect(page.getByRole('tab', { name: '关于', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Home');
+    await expect(page.getByRole('tab', { name: '模型', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(/\/settings$/);
+
+    // 学习分组：高级参数默认折叠，展开后才看到 Elo 系数
+    await page.goto('/settings#learn');
+    const details = page.locator('details').filter({ hasText: '高级参数' }).first();
+    await expect(details).toBeVisible();
+    await expect(details.getByLabel('置信度算法')).toBeHidden();
+    await details.locator('summary').click();
+    await expect(details.getByLabel('置信度算法')).toBeVisible();
+  });
+
+  test('检查更新：已是最新 / 发现新版本 / 失败三态（请求被拦截，不真联网）', async ({ page }) => {
+    await page.goto('/settings#about');
+    await expect(page.getByText(/当前版本 v\d+\.\d+\.\d+/)).toBeVisible();
+    const versionText = await page.getByText(/当前版本 v\d+\.\d+\.\d+/).innerText();
+    const current = /v(\d+\.\d+\.\d+)/.exec(versionText)?.[1] ?? '';
+
+    const jsonOk = (body: unknown) => ({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify(body),
+    });
+
+    // ① 与当前版本相同 → 已是最新
+    await page.route('**/registry.npmjs.org/**', (route) => route.fulfill(jsonOk({ version: current })));
+    await page.route('**/api.github.com/**', (route) =>
+      route.fulfill(jsonOk({ tag_name: 'v' + current, html_url: 'https://example.test/release', body: 'notes', assets: [] })),
+    );
+    await page.getByRole('button', { name: '检查更新', exact: true }).click();
+    await expect(page.getByText(new RegExp('已是最新（v' + current.replace(/\./g, '\\.') + '）'))).toBeVisible();
+
+    // ② npm 上有更高版本 → 发现新版本 + 查看 npm 包
+    await page.unroute('**/registry.npmjs.org/**');
+    await page.unroute('**/api.github.com/**');
+    await page.route('**/registry.npmjs.org/**', (route) => route.fulfill(jsonOk({ version: '9.9.9' })));
+    await page.route('**/api.github.com/**', (route) =>
+      route.fulfill(
+        jsonOk({
+          tag_name: 'v9.9.9',
+          html_url: 'https://example.test/release-9',
+          body: '## 9.9.9\n- 修好了很多事',
+          assets: [{ name: 'knowledge-nav-9.9.9-win-x64-setup.exe', browser_download_url: 'https://example.test/setup.exe', size: 1024 }],
+        }),
+      ),
+    );
+    await page.getByRole('button', { name: '检查更新', exact: true }).click();
+    await expect(page.getByText('发现新版本 v9.9.9')).toBeVisible();
+    await expect(page.getByRole('link', { name: /查看 npm 包/ })).toBeVisible();
+
+    // ③ npm 500 → 失败态（带重试，不抛未捕获错误）
+    await page.unroute('**/registry.npmjs.org/**');
+    await page.route('**/registry.npmjs.org/**', (route) => route.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, body: 'boom' }));
+    await page.getByRole('button', { name: '检查更新', exact: true }).click();
+    await expect(page.getByText(/HTTP 500/)).toBeVisible();
+    await expect(page.getByRole('button', { name: '重试', exact: true })).toBeVisible();
+  });
+});
+
+test.describe('右键悬浮详细（M8.1，m10160）', () => {
+  /** 播种：计算机 → 机器学习 → 深度学习（父边齐全，树里可见）。 */
+  async function seedNodes(page: Page): Promise<void> {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const base = { aliases: [], provenance: prov };
+      const nodes = [
+        { ...base, id: 'ctx-cs', canonicalKey: '计算机', label: '计算机', kind: 'direction', granularity: 0, parentIds: [] },
+        { ...base, id: 'ctx-ml', canonicalKey: '机器学习', label: '机器学习', kind: 'keyword', granularity: 1, parentIds: ['ctx-cs'] },
+        { ...base, id: 'ctx-dl', canonicalKey: '深度学习', label: '深度学习', kind: 'keyword', granularity: 2, parentIds: ['ctx-ml'] },
+      ];
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['nodes'], 'readwrite');
+        for (const node of nodes) tx.objectStore('nodes').put(node);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+  }
+
+  test('知识树右键节点：菜单三项，悬浮详细开窗但不导航、Esc 只关最上层', async ({ page }) => {
+    await seedNodes(page);
+    await page.goto('/tree');
+    const target = page.locator('.react-flow__node', { hasText: '机器学习' }).first();
+    await expect(target).toBeVisible({ timeout: 15000 });
+
+    await target.click({ button: 'right' });
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    for (const label of ['进入学习', '悬浮详细', '收藏']) {
+      await expect(menu.getByRole('menuitem', { name: label })).toBeVisible();
+    }
+
+    await menu.getByRole('menuitem', { name: '悬浮详细' }).click();
+    await expect(menu).toBeHidden();
+    await expect(page).toHaveURL(/\/tree$/); // 不导航、不压栈
+    const dialog = page.getByRole('dialog', { name: '机器学习' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute('aria-modal', 'false');
+    await expect(dialog.getByText('知识点 · T6')).toBeVisible();
+    // 正文（mock T6）真的渲染进窗里
+    await expect(dialog.getByRole('heading', { name: '机器学习' })).toBeVisible({ timeout: 15000 });
+
+    // Esc 关窗，页面仍在知识树
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(/\/tree$/);
+  });
+
+  test('节点页右键术语：悬浮详细开 T8 窗不导航，右键关键词可直接进入学习', async ({ page }) => {
+    await seedNodes(page);
+    await page.goto('/node/ctx-ml');
+    await expect(page.locator('main h1').first()).toContainText('机器学习');
+    const nodeUrl = page.url();
+
+    // 右键正文里的术语胶囊「相关术语：泛化」
+    const termCapsule = page.locator('main').getByRole('button', { name: /相关术语：泛化/ }).first();
+    await expect(termCapsule).toBeVisible({ timeout: 15000 });
+    await termCapsule.click({ button: 'right' });
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    for (const label of ['看简介', '悬浮详细', '在新页打开']) {
+      await expect(menu.getByRole('menuitem', { name: label })).toBeVisible();
+    }
+    await expect(menu.getByRole('menuitem', { name: /收藏|取消收藏/ })).toBeVisible();
+
+    await menu.getByRole('menuitem', { name: '悬浮详细' }).click();
+    await expect(page).toHaveURL(nodeUrl); // 不导航
+    const dialog = page.getByRole('dialog', { name: '泛化' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('术语详细 · T8')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    // 右键关键词「监督学习」→ 进入学习（这条路径必须真的建点并导航）
+    const kwCapsule = page.locator('main').getByRole('button', { name: '监督学习', exact: true }).first();
+    await expect(kwCapsule).toBeVisible({ timeout: 15000 });
+    await kwCapsule.click({ button: 'right' });
+    await expect(menu).toBeVisible();
+    await menu.getByRole('menuitem', { name: '进入学习' }).click();
+    await expect(page).toHaveURL(/\/node\/[^/]+$/);
+    await expect(page).not.toHaveURL(nodeUrl);
+    await expect(page.locator('main h1').first()).toContainText('监督学习');
+  });
+});
+
+test.describe('未知节点与同义词复用（M7.1 / M7.3）', () => {
+  test('未知节点页点「仍然学这个关键词」才建点，并复用别名命中的既有节点', async ({ page }) => {
+    await page.goto('/entry');
+    await page.evaluate(async () => {
+      const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+      const node = {
+        aliases: ['LLM'],
+        provenance: prov,
+        id: 'ident-llm',
+        canonicalKey: 'llm-node',
+        label: '大语言模型',
+        kind: 'keyword',
+        granularity: 2,
+        parentIds: [],
+      };
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['nodes'], 'readwrite');
+        tx.objectStore('nodes').put(node);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    });
+
+    // 链接里放别名「LLM」：按 nodeId 找不到 → 未知节点页（不自动建点）
+    await page.goto('/node/' + encodeURIComponent('LLM'));
+    await expect(page.getByText('没有找到这个节点')).toBeVisible();
+    expect(await page.getByRole('button', { name: '仍然学这个关键词' }).count()).toBe(1);
+    const before = await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return await new Promise<number>((resolve, reject) => {
+        const tx = db.transaction(['nodes'], 'readonly');
+        const count = tx.objectStore('nodes').count();
+        count.onsuccess = () => resolve(count.result);
+        count.onerror = () => reject(count.error);
+      });
+    });
+
+    await page.getByRole('button', { name: '仍然学这个关键词' }).click();
+    // 别名层命中：复用 ident-llm，而不是新建一个 LLM 节点
+    await expect(page).toHaveURL(/\/node\/ident-llm$/);
+    await expect(page.locator('main h1').first()).toContainText('大语言模型');
+    const after = await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('knowledge-nav');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return await new Promise<number>((resolve, reject) => {
+        const tx = db.transaction(['nodes'], 'readonly');
+        const count = tx.objectStore('nodes').count();
+        count.onsuccess = () => resolve(count.result);
+        count.onerror = () => reject(count.error);
+      });
+    });
+    expect(after).toBe(before);
+  });
+});
+
+test.describe('术语页点术语先简介（M7.2，m10163）', () => {
+  test('术语页正文里的术语胶囊 → 简介弹窗不压栈；「详细」才进新术语页', async ({ page }) => {
+    await page.goto('/term/' + encodeURIComponent('损失函数'));
+    await expect(page.locator('main h1').first()).toContainText('损失函数');
+    const termUrl = page.url();
+
+    // T8 mock 正文含 [[term:梯度|梯度]]
+    const capsule = page.locator('main').getByRole('button', { name: /梯度/ }).first();
+    await expect(capsule).toBeVisible({ timeout: 15000 });
+    await capsule.click();
+    const popover = page.getByRole('dialog', { name: '术语简介：梯度' });
+    await expect(popover).toBeVisible();
+    await expect(page).toHaveURL(termUrl); // H8：先简介，不压栈
+
+    await popover.getByRole('button', { name: '详细' }).click();
+    await expect(page).toHaveURL(/\/term\//);
+    await expect(page.locator('main h1').first()).toContainText('梯度');
+  });
+});
+
+test.describe('随身问答助手（M9，m10156）', () => {
+  test('Alt+Q 开窗提问：mock 回答流式落字、当前页上下文被带上', async ({ page }) => {
+    await page.goto('/entry');
+    // 悬浮球默认显示
+    const ball = page.getByRole('button', { name: '打开学习助手' });
+    await expect(ball.first()).toBeVisible({ timeout: 15000 });
+    await page.keyboard.press('Alt+KeyQ');
+    const dialog = page.getByRole('dialog', { name: '学习助手' });
+    await expect(dialog).toBeVisible();
+
+    const input = dialog.getByRole('textbox');
+    await input.fill('这个词和相邻概念怎么区分？');
+    await input.press('Enter');
+    await expect(dialog.getByText(/（mock 回答）/)).toBeVisible({ timeout: 20000 });
+
+    // Esc 关窗后球还在
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(ball.first()).toBeVisible();
   });
 });

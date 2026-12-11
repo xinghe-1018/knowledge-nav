@@ -10,6 +10,7 @@
  */
 import { llmGateway, toContentSources } from '@/services/llm';
 import type { LlmGateway } from '@/services/llm';
+import { canonicalKeyIfExisting } from '@/services/identity';
 import type { NodeContent } from '@/types';
 
 export interface TermLookupOptions {
@@ -28,6 +29,17 @@ export interface TermQueryInput {
 const briefMemory = new Map<string, string>();
 
 /**
+ * M7.3③ 术语侧归一：同义术语（「LLM」vs「大语言模型」）如果已有概念节点（确定性命中 / 别名 /
+ * 判决缓存 target），就用那条节点的 canonicalKey 当 T7/T8 的缓存键 —— 同一个概念第二次问
+ * 命中网关缓存、不再烧 token；没有既有节点则原样用 termKey（不改既有行为）。
+ *
+ * 只走同步判定（确定性层 + 判决缓存），**不在这里调 T9**：简介弹窗必须秒开，不该等模型。
+ */
+function normalizeTermKey(termKey: string): string {
+  return canonicalKeyIfExisting(termKey) ?? termKey;
+}
+
+/**
  * 加载术语简介（T7，≤60 字）：返回简介文本与「本次是否命中网关缓存」。
  * 结果同时写入内存，供 peekTermBrief 秒开。
  */
@@ -36,8 +48,9 @@ export async function loadTermBrief(
   options: TermLookupOptions = {},
 ): Promise<{ brief: string; cached: boolean }> {
   const gateway = options.gateway ?? llmGateway;
+  const lookupKey = normalizeTermKey(input.termKey);
   const result = await gateway.run('T7', {
-    termKey: input.termKey,
+    termKey: lookupKey,
     label: input.label,
     context: input.context,
   });
@@ -46,13 +59,18 @@ export async function loadTermBrief(
     // 网关只保证 min(1) 长度，全空白属于模型缺陷：如实报错，不把空简介塞给弹窗
     throw new Error('术语简介生成失败：模型返回了空简介（termKey=' + input.termKey + '）');
   }
+  // 原始键与归一键都记住：直接问「LLM」和问「大语言模型」都能秒开同一份简介
   briefMemory.set(input.termKey, brief);
+  briefMemory.set(lookupKey, brief);
   return { brief, cached: result.cacheHit };
 }
 
 /** 取内存里最近一次简介（未加载过返回 undefined）；用于 popover 秒开，避免重复请求。 */
 export function peekTermBrief(termKey: string): string | undefined {
-  return briefMemory.get(termKey);
+  const direct = briefMemory.get(termKey);
+  if (direct !== undefined) return direct;
+  const normalized = canonicalKeyIfExisting(termKey);
+  return normalized === null ? undefined : briefMemory.get(normalized);
 }
 
 /**
@@ -65,7 +83,7 @@ export async function loadTermDetail(
 ): Promise<NodeContent> {
   const gateway = options.gateway ?? llmGateway;
   const result = await gateway.run('T8', {
-    termKey: input.termKey,
+    termKey: normalizeTermKey(input.termKey),
     label: input.label,
     context: input.context,
   });

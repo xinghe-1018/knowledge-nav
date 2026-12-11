@@ -39,6 +39,11 @@ const SAMPLE_INPUTS: Record<LlmTaskId, unknown> = {
   T9: { newLabels: ['梯度下降法'], existingNodes: [{ label: '梯度下降', canonicalKey: '梯度下降' }] },
   T10: { markdown: '# 梯度下降', confidence: 'medium' },
   T11: { label: '机器学习', path: '计算机/人工智能', depth: 2 },
+  T12: {
+    question: '梯度下降为什么需要学习率？',
+    history: [{ role: 'user', text: '我想先搞懂学习率' }],
+    context: { route: '/node/x', nodeLabel: '梯度下降' },
+  },
 };
 
 const EXPECTED_USER_STRINGS: Record<LlmTaskId, string[]> = {
@@ -53,6 +58,7 @@ const EXPECTED_USER_STRINGS: Record<LlmTaskId, string[]> = {
   T9: ['梯度下降法'],
   T10: ['梯度下降'],
   T11: ['机器学习', '计算机/人工智能', 'coverage'],
+  T12: ['梯度下降', '学习率', 'route'],
 };
 
 describe('buildMessages：T1 方向分解', () => {

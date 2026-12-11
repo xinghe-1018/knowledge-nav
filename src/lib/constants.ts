@@ -1,5 +1,6 @@
-/** 应用版本（导出文件记录用，OUTLINE §5 ExportBundle.appVersion）。 */
-export const APP_VERSION = '0.1.0';
+/** 应用版本：由 vite define 注入的 package.json.version（M8.3；以前写死 '0.1.0' 导致导出记录版本错误）。 */
+export const APP_VERSION: string =
+  typeof __APP_VERSION__ === 'string' && __APP_VERSION__.length > 0 ? __APP_VERSION__ : '0.0.0-dev';
 
 /**
  * promptVersion：prompt 修改时递增，用于内容缓存失效（OUTLINE §7.1）。M1：T1–T4 换成完整 prompt。
@@ -26,3 +27,12 @@ export const TRANSPORT_RETRY_LIMIT = 2;
 
 /** 指数退避基数（毫秒）。 */
 export const RETRY_BASE_DELAY_MS = 250;
+
+/**
+ * 检查更新的请求超时（M8.3）。OUTLINE-NEXT §6 要求它做常量而不是设置项：
+ * 设置页要精简，超时/节流这类技术参数不给用户调。
+ */
+export const UPDATE_CHECK_TIMEOUT_MS = 8_000;
+
+/** 检查更新的节流窗口（10 分钟；GitHub 未认证限流 60 次/小时）。 */
+export const UPDATE_CHECK_THROTTLE_MS = 10 * 60 * 1000;

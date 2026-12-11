@@ -8,7 +8,7 @@ export type IconName =
   | 'repeat' | 'zap' | 'corner-up-left' | 'external' | 'trash' | 'eye' | 'eye-off' | 'database' | 'layers' | 'home'
   | 'tent' | 'campfire' | 'lantern' | 'flag' | 'footprints' | 'chest' | 'leaf' | 'mountain' | 'signpost' | 'map'
   | 'star' | 'coin' | 'code' | 'sigma' | 'flask' | 'globe' | 'heart' | 'palette' | 'scroll' | 'chart' | 'atom'
-  | 'bookmark-plus' | 'bookmark-check';
+  | 'bookmark-plus' | 'bookmark-check' | 'copy';
 
 const PATHS: Record<IconName, ReactElement> = {
   tent: (<><path d="M3.5 21 12 4l8.5 17" /><path d="M12 13l4 8" /><path d="M12 13l-4 8" /><path d="M2 21h20" /></>),
@@ -55,6 +55,7 @@ const PATHS: Record<IconName, ReactElement> = {
   loader: (<><path d="M12 2v4" /><path d="m16.2 7.8 2.9-2.9" /><path d="M18 12h4" /><path d="m16.2 16.2 2.9 2.9" /><path d="M12 18v4" /><path d="m4.9 19.1 2.9-2.9" /><path d="M2 12h4" /><path d="m4.9 4.9 2.9 2.9" /></>),
   'arrow-down': (<><path d="M12 5v14" /><path d="m19 12-7 7-7-7" /></>),
   link: (<><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></>),
+  copy: (<><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></>),
   repeat: (<><path d="m17 2 4 4-4 4" /><path d="M3 11v-1a4 4 0 0 1 4-4h14" /><path d="m7 22-4-4 4-4" /><path d="M21 13v1a4 4 0 0 1-4 4H3" /></>),
   zap: (<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />),
   'corner-up-left': (<><polyline points="9 14 4 9 9 4" /><path d="M20 20v-7a4 4 0 0 0-4-4H4" /></>),

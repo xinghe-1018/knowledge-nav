@@ -7,19 +7,19 @@ import { PROMPT_VERSION } from '@/lib/constants';
 import type { T1Input, T1Output } from '@/services/llm/contracts';
 
 describe('任务契约表（OUTLINE §7.2）', () => {
-  it('十一个任务全部登记（T11 方向详情，m01661）', () => {
-    expect(LLM_TASK_IDS).toHaveLength(11);
+  it('十二个任务全部登记（T11 方向详情 m01661 / T12 随身问答 m00337）', () => {
+    expect(LLM_TASK_IDS).toHaveLength(12);
     for (const id of LLM_TASK_IDS) expect(TASK_SPECS[id].id).toBe(id);
   });
 
-  it('缓存策略与项目书一致：只有 T1/T6/T7/T8/T11 缓存', () => {
+  it('缓存策略与项目书一致：只有 T1/T6/T7/T8/T11 缓存（T12 随身问答不缓存）', () => {
     const cacheable = LLM_TASK_IDS.filter((id) => TASK_SPECS[id].cacheable);
     expect(cacheable).toEqual(['T1', 'T6', 'T7', 'T8', 'T11']);
   });
 
-  it('temperature：结构化任务 0.2、内容任务 0.7', () => {
+  it('temperature：结构化任务 0.2、内容任务 0.7、随身问答 0.5', () => {
     for (const id of LLM_TASK_IDS) {
-      const expected = id === 'T6' || id === 'T8' ? 0.7 : id === 'T11' ? 0.3 : 0.2;
+      const expected = id === 'T6' || id === 'T8' ? 0.7 : id === 'T11' ? 0.3 : id === 'T12' ? 0.5 : 0.2;
       expect(TASK_SPECS[id].temperature).toBe(expected);
     }
   });

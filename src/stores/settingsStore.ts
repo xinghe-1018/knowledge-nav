@@ -20,6 +20,12 @@ export const DEFAULT_SETTINGS: Settings = {
   confidenceMode: 'elo',
   eloK: 32,
   eloKItem: 16,
+  assistantProvider: '',
+  assistantBaseUrl: '',
+  assistantModel: '',
+  assistantApiKey: '',
+  showAssistantBall: true,
+  updateAutoCheck: false,
 };
 
 export interface SettingsState extends Settings {
@@ -43,6 +49,12 @@ function pickSettings(state: SettingsState): Settings {
     confidenceMode: state.confidenceMode,
     eloK: state.eloK,
     eloKItem: state.eloKItem,
+    assistantProvider: state.assistantProvider,
+    assistantBaseUrl: state.assistantBaseUrl,
+    assistantModel: state.assistantModel,
+    assistantApiKey: state.assistantApiKey,
+    showAssistantBall: state.showAssistantBall,
+    updateAutoCheck: state.updateAutoCheck,
   };
 }
 

@@ -13,6 +13,8 @@ const PORT = Number(process.env.KN_PORT || 4173);
 const ROOT = path.join(__dirname, '..');
 const DIST_DIR = path.join(ROOT, 'dist');
 const HOME_URL = 'https://github.com/xinghe-1018/knowledge-nav';
+// 检查更新（M8.3）：桌面菜单与设置页「关于」指向同一个 Release 页，只打开网页，不自动下载/安装。
+const RELEASE_PAGE_URL = 'https://github.com/xinghe-1018/knowledge-nav/releases/latest';
 
 app.setAppUserModelId(APP_ID);
 // 数据目录用 ASCII 名，避免中文路径在个别 Windows 环境下的编码坑
@@ -114,6 +116,8 @@ function buildMenu() {
     {
       label: '帮助',
       submenu: [
+        { label: '检查更新…', click: () => { void shell.openExternal(RELEASE_PAGE_URL); } },
+        { type: 'separator' },
         { label: '打开数据目录', click: () => { void shell.openPath(app.getPath('userData')); } },
         { label: '项目主页', click: () => { void shell.openExternal(HOME_URL); } },
       ],

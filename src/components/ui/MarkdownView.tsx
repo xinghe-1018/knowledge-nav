@@ -1,9 +1,10 @@
-import { useMemo, useRef, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Icon } from './Icon';
 import { autoMarkTerms } from '@/services/autoTerms';
+import { openKeyword } from '@/services/keywordNav';
 
 /**
  * 把 §7.3 标记 [[term:key|文本]] / [[kw:key|文本]] 转成 markdown 链接，
@@ -86,6 +87,69 @@ const KW_LEFT_CLASS =
 const KW_BOOKMARK_CLASS =
   'capsule inline-flex items-center rounded-l-none rounded-r-full border-2 border-l-2 border-ink/70 border-l-white/30 bg-teal px-1.5 py-1 leading-none text-white hover:bg-teal/80';
 
+/**
+ * 没有 onKwClick 时的关键词胶囊（M7.1）：自己完成「复用/新建节点 → 压栈 → 导航」，
+ * 并自带加载/失败态。做成独立组件是为了让 busy 状态不参与 MarkdownView 的 memo——
+ * 否则点一下胶囊就会重建整棵 markdown 子树、把入场动效重放一遍。
+ */
+function KeywordFallbackButton(props: {
+  canonicalKey: string;
+  displayText?: string;
+  parentNodeId?: string;
+  className: string;
+  title: string;
+  children: ReactNode;
+}) {
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const open = () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    void openKeyword({
+      key: props.canonicalKey,
+      ...(props.displayText === undefined ? {} : { displayText: props.displayText }),
+      ...(props.parentNodeId === undefined ? {} : { parentNodeId: props.parentNodeId }),
+    })
+      .then((result) => {
+        navigate('/node/' + encodeURIComponent(result.nodeId));
+      })
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : '打不开这个关键词');
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className={props.className + ' disabled:cursor-wait disabled:opacity-60'}
+        onClick={open}
+        disabled={busy}
+        aria-busy={busy}
+        title={props.title}
+      >
+        {props.children}
+        {busy ? (
+          <Icon name="loader" size={12} className="animate-spin opacity-60" />
+        ) : (
+          <Icon name="chevron-right" size={12} className="opacity-60" />
+        )}
+      </button>
+      {error !== null ? (
+        <span role="alert" className="ml-1 text-xs font-medium text-warning">
+          {error}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 export interface MarkdownViewProps {
   content: string;
   /** 点击 [[term]] 时回调（页面据此打开 TermPopover，不压栈）。 */
@@ -102,15 +166,36 @@ export interface MarkdownViewProps {
    * 收藏结果由页面顶部的回执条告知。
    */
   onKwBookmark?: (canonicalKey: string, displayText?: string) => void;
+  /**
+   * 当前正文属于哪个节点：没有 onKwClick 时，新关键词会连到这个节点下（M7.1）。
+   * 术语页传入的是「来源节点」，未知节点页没有可连的父节点。
+   */
+  parentNodeId?: string;
+  /**
+   * 右键 [[term]] / 自动识别的术语（M8.1）：页面据此弹「悬浮简介 / 悬浮详细」菜单。
+   * 不传时右键走浏览器默认菜单（正文里选中文字复制仍然可用）。
+   */
+  onTermContextMenu?: (termKey: string, x: number, y: number) => void;
+  /** 右键 [[kw]] 关键词胶囊（M8.1）：页面据此弹「悬浮详细 / 进入学习」菜单。 */
+  onKwContextMenu?: (canonicalKey: string, displayText: string | undefined, x: number, y: number) => void;
   className?: string;
 }
 
-export function MarkdownView({ content, onTermClick, onKwClick, onKwBookmark, className }: MarkdownViewProps) {
+export function MarkdownView({
+  content,
+  onTermClick,
+  onKwClick,
+  onKwBookmark,
+  parentNodeId,
+  onTermContextMenu,
+  onKwContextMenu,
+  className,
+}: MarkdownViewProps) {
   const navigate = useNavigate();
   // 回调放 ref：React 每次渲染都新建箭头函数，若直接进 useMemo 依赖会让 components 每次都变，
   // 进而导致整棵 markdown 子树重建（滚动时父组件因写滚动位置重渲染 → 动效重放/闪烁，2026-12-08 用户实测）
-  const handlers = useRef({ onTermClick, onKwClick, onKwBookmark });
-  handlers.current = { onTermClick, onKwClick, onKwBookmark };
+  const handlers = useRef({ onTermClick, onKwClick, onKwBookmark, parentNodeId, onTermContextMenu, onKwContextMenu });
+  handlers.current = { onTermClick, onKwClick, onKwBookmark, parentNodeId, onTermContextMenu, onKwContextMenu };
 
   const components = useMemo<Components>(() => ({
     h1: ({ children }) => <h1 className="mt-2 mb-3 text-xl font-semibold text-ink">{children}</h1>,
@@ -199,6 +284,12 @@ export function MarkdownView({ content, onTermClick, onKwClick, onKwBookmark, cl
               if (handlers.current.onTermClick) handlers.current.onTermClick(key);
               else navigate('/term/' + encodeURIComponent(key));
             }}
+            onContextMenu={(event) => {
+              const handler = handlers.current.onTermContextMenu;
+              if (handler === undefined) return;
+              event.preventDefault();
+              handler(key, event.clientX, event.clientY);
+            }}
           >
             {children}
           </button>
@@ -207,7 +298,17 @@ export function MarkdownView({ content, onTermClick, onKwClick, onKwBookmark, cl
       if (href && href.startsWith('term:')) {
         const key = safeDecodeKey(href.slice(5));
         return (
-          <button type="button" className={TERM_CLASS} onClick={() => handlers.current.onTermClick?.(key)}>
+          <button
+            type="button"
+            className={TERM_CLASS}
+            onClick={() => handlers.current.onTermClick?.(key)}
+            onContextMenu={(event) => {
+              const handler = handlers.current.onTermContextMenu;
+              if (handler === undefined) return;
+              event.preventDefault();
+              handler(key, event.clientX, event.clientY);
+            }}
+          >
             {children}
             <Icon name="bookmark" size={12} className="opacity-60" />
           </button>
@@ -219,25 +320,61 @@ export function MarkdownView({ content, onTermClick, onKwClick, onKwBookmark, cl
         const displayText = Array.isArray(children)
           ? children.map((c) => (typeof c === 'string' ? c : '')).join('')
           : typeof children === 'string' ? children : undefined;
-        const drill = () => {
-          if (handlers.current.onKwClick) handlers.current.onKwClick(key, displayText);
-          else navigate('/node/' + encodeURIComponent(key));
-        };
+        const kwClick = handlers.current.onKwClick;
         const onBookmark = handlers.current.onKwBookmark;
+        // M7.1：以前没有 onKwClick 就裸跳 /node/:key —— 那个节点并不存在，用户掉进
+        // 「没有找到这个节点」死胡同。现在退回 KeywordFallbackButton：真的建点/复用再跳。
+        const fallback = (fallbackClass: string) => (
+          <KeywordFallbackButton
+            canonicalKey={key}
+            {...(displayText === undefined ? {} : { displayText })}
+            {...(handlers.current.parentNodeId === undefined
+              ? {}
+              : { parentNodeId: handlers.current.parentNodeId })}
+            className={fallbackClass}
+            title="进去学这个关键词"
+          >
+            {children}
+          </KeywordFallbackButton>
+        );
         if (onBookmark === undefined) {
-          return (
-            <button type="button" className={KW_CLASS} onClick={drill}>
+          return kwClick !== undefined ? (
+            <button
+              type="button"
+              className={KW_CLASS}
+              onClick={() => kwClick(key, displayText)}
+              onContextMenu={(event) => {
+                const handler = handlers.current.onKwContextMenu;
+                if (handler === undefined) return;
+                event.preventDefault();
+                handler(key, displayText, event.clientX, event.clientY);
+              }}
+            >
               {children}
               <Icon name="chevron-right" size={12} className="opacity-60" />
             </button>
+          ) : (
+            fallback(KW_CLASS)
           );
         }
         return (
-          <span className="kn-capsule inline-flex items-center align-middle">
-            <button type="button" className={KW_LEFT_CLASS} onClick={drill} title="进去学这个关键词">
-              {children}
-              <Icon name="chevron-right" size={12} className="opacity-60" />
-            </button>
+          <span
+            className="kn-capsule inline-flex items-center align-middle"
+            onContextMenu={(event) => {
+              const handler = handlers.current.onKwContextMenu;
+              if (handler === undefined) return;
+              event.preventDefault();
+              handler(key, displayText, event.clientX, event.clientY);
+            }}
+          >
+            {kwClick !== undefined ? (
+              <button type="button" className={KW_LEFT_CLASS} onClick={() => kwClick(key, displayText)} title="进去学这个关键词">
+                {children}
+                <Icon name="chevron-right" size={12} className="opacity-60" />
+              </button>
+            ) : (
+              fallback(KW_LEFT_CLASS)
+            )}
             <button
               type="button"
               className={KW_BOOKMARK_CLASS}

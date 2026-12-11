@@ -24,6 +24,12 @@ export {
   zT9Output,
   zT10Input,
   zT10Output,
+  zT11Input,
+  zT11Output,
+  zT12Context,
+  zT12HistoryItem,
+  zT12Input,
+  zT12Output,
   zContentSourceDraft,
 } from './contracts';
 export type {
@@ -49,6 +55,12 @@ export type {
   T9Output,
   T10Input,
   T10Output,
+  T11Input,
+  T11Output,
+  T12Context,
+  T12HistoryItem,
+  T12Input,
+  T12Output,
   TaskContracts,
 } from './contracts';
 export { LLM_TASK_IDS } from './tasks';

@@ -1,10 +1,15 @@
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vitest/config';
 import type { IncomingMessage } from 'node:http';
 import type { Plugin, ProxyOptions } from 'vite';
+
+/** 版本号单一来源：构建期从 package.json 读一次注入 __APP_VERSION__（M8.3）。 */
+const PACKAGE_VERSION: string = (
+  JSON.parse(readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf8')) as { version: string }
+).version;
 
 
 /** '/llm-proxy/__health' 直接应答（dev 与 preview 都在 proxy 之前挂中间件）。 */
@@ -61,6 +66,8 @@ const knLlmProxy: ProxyOptions = {
 };
 
 export default defineConfig({
+  // 版本号只写 package.json 一处；vitest 也走同一份 config，所以单测里也能读到真实版本。
+  define: { __APP_VERSION__: JSON.stringify(PACKAGE_VERSION) },
   plugins: [react(), tailwindcss(), knLocalProxyHealth, knDistSecretGuard],
   server: {
     host: '127.0.0.1',

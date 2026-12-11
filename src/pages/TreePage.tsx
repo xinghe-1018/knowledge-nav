@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ReactFlow, Background, Controls, Handle, Position,
   type Node, type Edge, type NodeProps, type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import Fuse from 'fuse.js';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Chip } from '@/components/ui/Chip';
@@ -17,66 +17,33 @@ import { DifficultyMeter } from '@/components/ui/DifficultyMeter';
 import { EmptyState } from '@/components/ui/StateViews';
 import { Button } from '@/components/ui/Button';
 import { useCognitionStore } from '@/stores/cognitionStore';
-import { buildKnowledgeTree, TIER_ORDER, tierOfNode, type KnowledgeTier, type KnowledgeTree, type KnowledgeTreeFilter } from '@/services/knowledgeTree';
-import { forceLayoutGraph, type ForceLink, type ForceNode } from '@/services/forceLayout';
-import { layoutTreeByDifficulty } from '@/services/treeLayout';
-import { DIFFICULTY_LEVELS, DIFFICULTY_META, type DifficultySource } from '@/services/difficulty';
+import { TIER_ORDER, type KnowledgeTree, type KnowledgeTreeFilter, type KnowledgeTier } from '@/services/knowledgeTree';
+import {
+  TIER_META, type BandData, type ConceptData, type LayoutState, type PendingData,
+} from '@/services/treeFlow';
+import { buildDisplayEdges, buildDisplayNodes } from '@/services/treeDisplay';
+import { DIFFICULTY_LEVELS, DIFFICULTY_META } from '@/services/difficulty';
 import { openCandidatePage } from '@/services/candidateSelection';
 import { findLastLearningPoint } from '@/services/lastLearningPoint';
-import type { Mastery, NodeKind, QuizDifficulty } from '@/types';
-
-/**
- * 五个层级的颜色与标签（m03329：用户要「分类分开 + 每个分类有自己的颜色」）。
- * 颜色同时用于：卡片左侧色条、层级胶囊、主干边（父→子按子层级着色）、图例与缩略图。
- */
-const TIER_META: Record<KnowledgeTier, { label: string; color: string; soft: string; hint: string }> = {
-  'major-direction': { label: '大方向', color: '#2563eb', soft: '#2563eb1f', hint: '入口选的大方向，例如「计算机」' },
-  'minor-direction': { label: '小方向', color: '#0e7490', soft: '#0e74901f', hint: '大方向下面的子领域，例如「人工智能」' },
-  'major-concept': { label: '大知识点', color: '#7c3aed', soft: '#7c3aed1f', hint: '方向下的第一层概念，范围大、还能往下钻' },
-  'minor-concept': { label: '小知识点', color: '#b45309', soft: '#b453091f', hint: '再往里钻的具体知识点' },
-  keyword: { label: '关键词', color: '#57534e', soft: '#57534e1f', hint: '术语与末梢关键词，基本就是叶子' },
-};
-/** 颜色只表示「这是什么层级的知识点」（m03677 用户改令：颜色代表类型，不随看没看过变化）。 */
-const tierColor = (tier: KnowledgeTier): string => TIER_META[tier].color;
+import {
+  fallbackToInlineBackend, getRetrievalBackend, nextRequestId,
+  type RetrievalResponse, type TreeLayoutInput, type TreeLayoutOptions,
+} from '@/services/retrieval';
+import { fingerprintTreeLayout, readLayoutCache, writeLayoutCache } from '@/services/retrieval/layoutCache';
+import { applyTreeHoverHighlight } from '@/services/treeHoverHighlight';
+import { ContextMenu } from '@/components/floating/ContextMenu';
+import { FloatingDetailWindow, type FloatingDetailSpec } from '@/components/floating/FloatingDetailWindow';
+import { capWindows } from '@/components/floating/geometry';
+import { toggleNodeBookmark } from '@/services/bookmarks';
+import { isBookmarked, useBookmarkStore } from '@/stores/bookmarkStore';
+import { resolveOrCreateConceptNode } from '@/services/measurement';
+import type { Mastery } from '@/types';
 
 const FILTERS: Array<{ id: KnowledgeTreeFilter; label: string }> = [
   { id: 'all', label: '全部' },
   { id: 'learned', label: '已学' },
   { id: 'weak', label: '薄弱' },
 ];
-
-
-type ConceptData = {
-  label: string;
-  mastery: Mastery;
-  kind: NodeKind;
-  /** 层级深度：0 = 根/方向节点，越深越小（对应树布局的层级；m02962「看不出先后」）。 */
-  depth: number;
-  /** 后代总数 = 这个概念的范围大小（0 = 叶子）。 */
-  scope: number;
-  /** 层级分类（节点颜色 = 它；m03677：颜色代表类型，与看没看过无关）。 */
-  tier: KnowledgeTier;
-  /** 难度 1–5（m06170）：节点上挂五格难度刻度，图可按它排序。 */
-  difficulty: QuizDifficulty;
-  /** model = 模型判断；structure = 按层级估算（悬停提示里如实说明）。 */
-  difficultySource: DifficultySource;
-  /** 是否打开过：只影响「实心/空心」与线型，绝不影响颜色（m03677）。 */
-  seen: boolean;
-  /** 根 → 自身 的标签路径，悬停时告诉用户「这条线是怎么串起来的」。 */
-  path?: string;
-  /** 跨学科重叠（m04332）：这个知识点同时属于的另一门学科名；非空时节点上挂提示胶囊。 */
-  overlap?: string[];
-  /** 跨学科提示胶囊上的短文案（「跨学科」或「也属数学」）。 */
-  overlapBadge?: string;
-  hit?: boolean;
-  dim?: boolean;
-  /** 鼠标正停在它上面：给一圈强调环。难度排序下幽灵点不上图、可能一条边都没有，
-   * 只靠「别人淡出」会看不出反馈（m10313），所以被悬停的点自己也要亮一下。 */
-  hovered?: boolean;
-  quizGap?: number;
-  /** 点了「回到上次学习点」之后的高亮脉冲（m07036）：只是临时视觉，不落库。 */
-  flash?: boolean;
-};
 
 /** 掌握度描边色（只在节点圆点外面套一圈细环，不抢「颜色 = 层级」的主语义）。 */
 const MASTERY_RING: Record<Mastery, string> = {
@@ -89,43 +56,26 @@ const MASTERY_RING: Record<Mastery, string> = {
 /** 图例里按「从轻到重」排的四档掌握度（unknown = 没有环，不列）。 */
 const MASTERY_ORDER: Mastery[] = ['blurry', 'understood', 'applied', 'confused'];
 
-/** 量标签宽度：中文按字号宽度算，拉丁字符按 0.56 倍估（宁可算宽一点，也不让标签被截断）。 */
-function estimateTextWidth(label: string, fontSize: number): number {
-  let width = 0;
-  for (const char of label) width += /[\u2E80-\u9FFF\uFF00-\uFFEF]/.test(char) ? fontSize : fontSize * 0.56;
-  return Math.ceil(width);
-}
+/** 超过这个节点数就只渲染视口内的节点（m11.3 D4：800 是实测「开始明显掉帧」的门槛）。 */
+const VIRTUALIZE_THRESHOLD = 800;
+/** 搜索输入 → 请求的防抖（M11.4：D5 预算「输入到结果 <100ms」，150ms 防抖 + 本地索引仍在预算内）。 */
+const SEARCH_DEBOUNCE_MS = 150;
 
-/**
- * 「看过」的状态图标宽度（m05288：不再写「未看」，改用视觉表达）。
- * m05540 用户：「没打开过的就已经是空心圆了，就不需要没看过的图标了」——
- * 所以没看过的点只靠空心虚线圆表达，不占图标位；看过的点才在后面挂一个小眼睛。
- */
-const STATE_ICON_WIDTH = 15;
-/** 难度刻度（5 根竖条）的占位宽度 + 与标签的间距（必须与 DifficultyMeter xs 尺寸同源）。 */
-const DIFFICULTY_METER_WIDTH = 21;
-
-function conceptBoxOf(data: ConceptData): { width: number; height: number } {
-  const fontSize = data.depth === 0 ? 14 : data.depth === 1 ? 13 : 12.5;
-  const dot = 10 + (data.depth === 0 ? 4 : data.depth === 1 ? 2 : 0) + Math.min(6, Math.round(Math.sqrt(data.scope) * 2));
-  const quizWidth = data.quizGap !== undefined && data.quizGap > 0 ? 34 : 0;
-  const overlapWidth = data.overlapBadge !== undefined ? estimateTextWidth(data.overlapBadge, 10) + 10 : 0;
-  const stateIconWidth = data.seen ? STATE_ICON_WIDTH : 0;
-  const difficultyWidth = DIFFICULTY_METER_WIDTH;
-  return {
-    width: Math.min(320, Math.max(80, 14 + dot + 6 + estimateTextWidth(data.label, fontSize) + 10 + difficultyWidth + stateIconWidth + quizWidth + overlapWidth)),
-    height: 28,
-  };
-}
+/** 空树时的统计口径，避免 tree 还没回来时页头/浮层读 undefined。 */
+const EMPTY_STATS = { total: 0, learned: 0, weak: 0, mastered: 0, untouched: 0, pending: 0 };
 
 /**
  * 关系图谱里的概念节点（m03939 用户：「做成类似 Obsidian 的关系图谱的样式」）。
  * 一个圆点 + 一行标签，不画卡片边框：颜色 = 层级类型；实心 = 打开过、空心虚线 = 未读；
  * 外面那圈细环 = 掌握度；圆点大小 = 范围（往下还有多少概念）。
+ *
+ * M11.3：React.memo + props 只有原始值（data 里全是 string/number/boolean/数组），
+ * 悬停不再改 data（改由 src/services/treeHoverHighlight.ts 直接写 DOM），
+ * 所以鼠标移动时这个组件 0 次 re-render。
  */
-function ConceptNode({ data }: NodeProps<Node<ConceptData>>) {
+const ConceptNode = memo(function ConceptNode({ data }: NodeProps<Node<ConceptData>>) {
   const tier = TIER_META[data.tier];
-  const color = tierColor(data.tier);
+  const color = tier.color;
   const isRoot = data.depth === 0;
   const isBranch = data.depth === 1;
   const fontSize = isRoot ? 14 : isBranch ? 13 : 12.5;
@@ -140,7 +90,7 @@ function ConceptNode({ data }: NodeProps<Node<ConceptData>>) {
     '掌握度：' + MASTERY_LABEL[data.mastery],
     data.path !== undefined ? '路径：' + data.path : '',
     data.scope > 0 ? '「' + data.label + '」往下还有 ' + data.scope + ' 个概念' : '',
-    data.overlap !== undefined && data.overlap.length > 0 ? '跨学科：也属于 ' + data.overlap.join('、') : '',
+    data.overlapSubjects !== undefined ? '跨学科：也属于 ' + data.overlapSubjects : '',
   ].filter((part) => part !== '').join('\n');
   return (
     <div
@@ -148,7 +98,6 @@ function ConceptNode({ data }: NodeProps<Node<ConceptData>>) {
         'group flex h-full w-full cursor-pointer items-center gap-1.5 rounded-full px-1.5 transition-all duration-150 hover:bg-sunken/70',
         data.hit ? 'bg-accent-soft ring-1 ring-accent/40' : '',
         data.flash === true ? 'kn-tree-flash' : '',
-        data.hovered === true ? 'kn-tree-hover' : '',
         data.dim ? 'opacity-30' : '',
       ].join(' ')}
       data-tier={data.tier}
@@ -195,7 +144,7 @@ function ConceptNode({ data }: NodeProps<Node<ConceptData>>) {
       {data.overlapBadge !== undefined ? (
         <span
           className="shrink-0 whitespace-nowrap rounded-full bg-accent-soft px-1 text-[10px] font-bold text-accent"
-          title={'跨学科重叠：这个知识点同时属于 ' + (data.overlap ?? []).join('、') + '，两边共用同一条学习记录。'}
+          title={'跨学科重叠：这个知识点同时属于 ' + (data.overlapSubjects ?? '') + '，两边共用同一条学习记录。'}
         >
           {data.overlapBadge}
         </span>
@@ -206,38 +155,14 @@ function ConceptNode({ data }: NodeProps<Node<ConceptData>>) {
       <Handle type="source" position={Position.Right} className="!border-0 !bg-transparent" style={{ right: 'auto', left: dot / 2 + 9.5, top: '50%', width: 1, height: 1, minWidth: 0, minHeight: 0, pointerEvents: 'none', transform: 'translate(-50%, -50%)' }} />
     </div>
   );
-}
-
-type PendingData = {
-  label: string;
-  relation: string;
-  batchId: string;
-  key: string;
-  /** 来源节点 id：悬停时用它把幽灵点和出处连起来（m05256）。 */
-  sourceId?: string;
-  /** 悬停别的点时，不相关的点淡出。 */
-  dim?: boolean;
-  /** 鼠标正停在它上面（与 ConceptData.hovered 同义）。 */
-  hovered?: boolean;
-  /** 未看的候选也按「它将来会落在哪一层」上色，颜色语义与真节点一致（m03677）。 */
-  tier: KnowledgeTier;
-  /** 候选的难度：模型给的或按层级估算的（m06477 起幽灵点也一定带刻度）。 */
-  difficulty: QuizDifficulty;
-  /** 模型判断 / 按层级估算——标题里如实说明。 */
-  difficultySource: DifficultySource;
-};
+});
 
 /** 「未看的延伸」（m03556）：LLM 给过、但用户还没点开的候选——图谱里是一颗灰色幽灵点（m03939）。 */
-function PendingNode({ data }: NodeProps<Node<PendingData>>) {
+const PendingNode = memo(function PendingNode({ data }: NodeProps<Node<PendingData>>) {
   const tier = TIER_META[data.tier];
   return (
     <div
-      className={[
-        'flex h-full w-full cursor-pointer items-center gap-1.5 rounded-full px-1 transition-all duration-150 hover:bg-sunken/60',
-        data.hovered === true ? 'kn-tree-hover' : '',
-        data.dim ? 'opacity-25' : '',
-      ].join(' ')}
-      data-dim={data.dim === true ? 'true' : undefined}
+      className="flex h-full w-full cursor-pointer items-center gap-1.5 rounded-full px-1 transition-all duration-150 hover:bg-sunken/60"
       title={
         '延伸出去、还没打开过的知识点：' + data.label + '（' + data.relation + '）· 难度 ' + data.difficulty + '/5（' + DIFFICULTY_META[data.difficulty].label + '，' + (data.difficultySource === 'structure' ? '按层级估算' : '模型判断') + '）· 点击开始学'
       }
@@ -253,19 +178,19 @@ function PendingNode({ data }: NodeProps<Node<PendingData>>) {
       </span>
     </div>
   );
-}
+});
 
-/** 「由易到难」视图的难度横带标尺（m06170）：让「上易下难」不用靠猜。 */
-type BandData = { level: QuizDifficulty; count: number; dim?: boolean };
-
-function BandLabel({ data }: NodeProps<Node<BandData>>) {
+/**
+ * 「由易到难」视图的难度横带标尺（m06170）：让「上易下难」不用靠猜。
+ * 悬停淡出改由 .kn-tree-canvas[data-hover-id] .react-flow__node-band 的 CSS 负责（M11.3），
+ * 这里只保留「这一档空了就弱化」的静态样式。
+ */
+const BandLabel = memo(function BandLabel({ data }: NodeProps<Node<BandData>>) {
   const meta = DIFFICULTY_META[data.level];
   return (
     <div
       className="flex h-full w-full items-center gap-1.5 transition-opacity duration-150"
-      // 标尺也要跟着悬停淡出：displayNodes 给所有非 concept 节点都写了 dim，
-      // 早先这里只读 count，于是「由易到难」下悬停时 5 条标尺纹丝不动，看着就像高亮坏了。
-      style={{ opacity: data.dim === true ? 0.25 : data.count === 0 ? 0.45 : 1 }}
+      style={{ opacity: data.count === 0 ? 0.45 : 1 }}
       data-band={data.level}
       title={'难度 ' + data.level + '/5 · ' + meta.label + '：' + meta.hint}
     >
@@ -273,204 +198,39 @@ function BandLabel({ data }: NodeProps<Node<BandData>>) {
       <span className="text-[11px] font-semibold tracking-wide" style={{ color: meta.color }}>{meta.label}</span>
     </div>
   );
-}
+});
 
 const nodeTypes = { concept: ConceptNode, pending: PendingNode, band: BandLabel };
 
-interface LayoutState {
-  /** concept 节点带 ConceptData，pending 是「未看」幽灵点（m03556）。 */
-  nodes: Node[];
-  edges: Edge[];
-  /**
-   * 过滤前的完整边表（三类都在）。悬停邻域必须用它算，不能用 edges：
-   * 「由易到难」视图会把 pending 边整批丢掉（幽灵点不渲染），一个只有候选子节点的根节点
-   * 在 edges 里就是孤点 → 悬停它时邻域只有自己、边一条也没有，画面毫无反馈
-   * （用户 m10313「某个条件下鼠标放在节点上不会高亮相关节点」，实测该模式 hover 前后 DOM 完全一致）。
-   */
-  allEdges: Edge[];
-  engine: 'force' | 'difficulty';
-  width: number;
-  height: number;
-}
-
-function buildFlow(tree: KnowledgeTree, subjectId?: string, sortMode: 'hierarchy' | 'difficulty' = 'hierarchy'): Promise<LayoutState> {
-  return Promise.resolve().then(() => {
-    const conceptData = new Map<string, ConceptData>();
-    const flowNodes: Node[] = [];
-    const forceNodes: ForceNode[] = [];
-    const forceLinks: ForceLink[] = [];
-    const edges: Edge[] = [];
-    const tierById = new Map(tree.nodes.map((node) => [node.id, node.tier]));
-    const colorOf = (id: string): string => {
-      const tier = tierById.get(id);
-      return tier === undefined ? 'var(--color-muted)' : tierColor(tier);
-    };
-    const isSeen = (id: string): boolean => {
-      const state = tree.nodes.find((node) => node.id === id);
-      if (state === undefined) return false;
-      return state.exposure !== 'none' || state.mastery !== 'unknown';
-    };
-
-    const subjectLabelById = new Map(tree.subjects.map((subject) => [subject.id, subject.label]));
-    for (const node of tree.nodes) {
-      // 跨学科重叠（m04332）：节点挂在多个学科下时给它挂提示胶囊；
-      // 选了某个学科时只提「另外的学科」，全图视图里就笼统写「跨学科」。
-      const labels = node.subjectIds.map((id) => subjectLabelById.get(id) ?? id);
-      const others = subjectId === undefined ? labels : labels.filter((label) => label !== subjectLabelById.get(subjectId));
-      const overlap = labels.length >= 2 ? (subjectId === undefined ? labels : others) : [];
-      const overlapBadge = overlap.length === 0
-        ? undefined
-        : subjectId === undefined ? '跨学科' : '也属' + overlap.join('·');
-      const data: ConceptData = {
-        label: node.label,
-        mastery: node.mastery,
-        kind: node.kind,
-        depth: node.depth,
-        scope: node.descendantCount ?? 0,
-        tier: node.tier,
-        difficulty: node.difficulty,
-        difficultySource: node.difficultySource,
-        seen: isSeen(node.id),
-        path: node.pathLabel,
-        ...(overlap.length > 0 ? { overlap, overlapBadge } : {}),
-      };
-      conceptData.set(node.id, data);
-      const box = conceptBoxOf(data);
-      flowNodes.push({
-        id: node.id,
-        type: 'concept',
-        position: { x: 0, y: 0 },
-        style: { width: box.width, height: box.height },
-        data,
-      } as Node);
-      forceNodes.push({ id: node.id, width: box.width, height: box.height, level: node.depth });
-    }
-
-    // 边分三类（用户 m05256：「线又乱又连不对」——上一版把所有关系同时画在图上）：
-    // ① 主干 parent：父 → 子，永远画。这是唯一的层级事实，也是画面里唯一常驻的线。
-    // ② 关联 related：多父路径等交叉引用，默认不画；鼠标停在一个点上才画出它的关联线。
-    // ③ 未看 pending：连到幽灵点，同样悬停才画。
-    // 跨层串联 tierLinks 不再画：它连的是「祖先 → 深处后代」，视觉上等于重复一条捷径，
-    // 会被读成直接父子（截图里「缩小定律 — 人工智能」那根长线就是它）。
-    for (const edge of tree.edges) {
-      edges.push({
-        id: edge.id,
-        source: edge.source,
-        target: edge.target,
-        type: 'straight',
-        className: 'kn-edge-parent',
-        data: { kind: 'parent' },
-        style: { stroke: colorOf(edge.target), strokeWidth: 1.4, opacity: 0.55 },
-      });
-      forceLinks.push({ source: edge.source, target: edge.target, length: 168, strength: 0.055 });
-    }
-    const relatedPairs = new Set<string>();
-    for (const link of tree.crossLinks) {
-      const pair = link.source + '->' + link.target;
-      if (link.source === link.target || relatedPairs.has(pair)) continue;
-      relatedPairs.add(pair);
-      edges.push({
-        id: 'cross:' + link.source + '-' + link.target,
-        source: link.source,
-        target: link.target,
-        type: 'straight',
-        className: 'kn-edge-related',
-        data: { kind: 'related' },
-        style: { stroke: 'var(--color-muted)', strokeWidth: 1, opacity: 0.5 },
-      });
-      forceLinks.push({ source: link.source, target: link.target, length: 200, strength: 0.02 });
-    }
-
-    for (const pending of tree.pending) {
-      const parentDepth = tree.nodes.find((node) => node.id === pending.parentId)?.depth ?? 0;
-      const tier = tierOfNode({ kind: 'keyword', depth: parentDepth + 1 });
-      const fontSize = 12;
-      const difficultyWidth = DIFFICULTY_METER_WIDTH + 6;
-      const width = Math.min(220, Math.max(96, 14 + 12 + 6 + estimateTextWidth(pending.label, fontSize) + 10 + difficultyWidth));
-      flowNodes.push({
-        id: pending.id,
-        type: 'pending',
-        position: { x: 0, y: 0 },
-        style: { width, height: 26 },
-        data: { label: pending.label, relation: pending.relation, batchId: pending.batchId, key: pending.canonicalKey, tier, sourceId: pending.parentId, difficulty: pending.difficulty, difficultySource: pending.difficultySource },
-      } as Node);
-      forceNodes.push({ id: pending.id, width, height: 26, level: parentDepth + 1 });
-      edges.push({
-        id: 'pending-edge:' + pending.id,
-        source: pending.parentId,
-        target: pending.id,
-        type: 'straight',
-        className: 'kn-edge-pending',
-        data: { kind: 'pending' },
-        style: { stroke: 'var(--color-muted)', strokeWidth: 1, strokeDasharray: '3 4', opacity: 0.6 },
-      });
-      // 幽灵点收紧到出处附近（原来 110/0.05 太松，散得到处都是，虚线跨半个画布）
-      forceLinks.push({ source: pending.parentId, target: pending.id, length: 84, strength: 0.16 });
-    }
-
-    // 「由易到难」视图（m06170）：不再用力导向，改按难度分 5 条横带、带内按树的先序排列，
-    // 这样「从上到下 = 由易到难」是能直接读出来的顺序；幽灵点不参与（它们还没落成节点）。
-    if (sortMode === 'difficulty') {
-      const conceptNodes = flowNodes.filter((node) => node.type === 'concept');
-      const conceptIds = new Set(conceptNodes.map((node) => node.id));
-      const difficultyLayout = layoutTreeByDifficulty(tree, {
-        measure: (treeNode) => conceptBoxOf(conceptData.get(treeNode.id) ?? { label: treeNode.label, mastery: 'unknown', kind: 'keyword', depth: treeNode.depth, scope: 0, tier: treeNode.tier, difficulty: treeNode.difficulty, difficultySource: treeNode.difficultySource, seen: false }),
-      });
-      // 左侧留一条标尺带：5 条横带各写一个难度档名，读者一眼就知道「上易下难」。
-      const LABEL_GAP = 78;
-      for (const node of conceptNodes) {
-        const box = difficultyLayout.positions[node.id];
-        if (box !== undefined) node.position = { x: box.x + LABEL_GAP, y: box.y };
-      }
-      const bandNodes: Node[] = difficultyLayout.bands.map((band) => ({
-        id: 'band-' + band.level,
-        type: 'band',
-        position: { x: 2, y: band.y + 14 },
-        style: { width: 68, height: 18 },
-        draggable: false,
-        selectable: false,
-        connectable: false,
-        data: { level: band.level, count: band.nodeIds.length },
-      }) as Node);
-      const keptEdges = edges.filter((edge) => conceptIds.has(edge.source) && conceptIds.has(edge.target));
-      return {
-        nodes: [...conceptNodes, ...bandNodes],
-        edges: keptEdges,
-        allEdges: edges,
-        engine: 'difficulty',
-        width: difficultyLayout.width + LABEL_GAP + 12,
-        height: difficultyLayout.height,
-      };
-    }
-
-    const positioned = forceLayoutGraph(forceNodes, forceLinks);
-    for (const node of flowNodes) {
-      const box = positioned.positions[node.id];
-      if (box !== undefined) node.position = { x: box.x, y: box.y };
-    }
-    return { nodes: flowNodes, edges, allEdges: edges, engine: 'force', width: positioned.width, height: positioned.height };
-  });
-}
-
 /**
- * 知识树（§9.5，M3 接线）：buildKnowledgeTree（主父树 + 交叉引用 + 成环切断 + filter）
- * + layoutKnowledgeTree（elkjs mrtree，失败降级纯 TS tidy）+ React Flow 渲染。
- * 只读 cognitionStore；点任意节点压栈进入内容页（H14，不清栈）。
+ * 知识树（§9.5，M3 接线；M11.2 起建树与布局走检索后端/Worker）。
+ *
+ * 流程：store 快照 → 布局缓存命中就先画 → backend.request('tree-layout') → 回包替换。
+ * 悬停只写 DOM（M11.3），搜索走 backend（M11.4），视图状态仍然只读 cognitionStore（铁律 2）。
+ * 点任意节点压栈进入内容页（H14，不清栈）。
  */
 export function TreePage() {
   const navigate = useNavigate();
   const nodes = useCognitionStore((s) => s.nodes);
+  const bookmarks = useBookmarkStore((s) => s.bookmarks);
   const edges = useCognitionStore((s) => s.edges);
   const states = useCognitionStore((s) => s.states);
+  const batches = useCognitionStore((s) => s.batches);
 
   const [filter, setFilter] = useState<KnowledgeTreeFilter>('all');
   /** 排序方式（m06170）：层级先后（关系图谱） / 由易到难（难度分带）。 */
   const [sortMode, setSortMode] = useState<'hierarchy' | 'difficulty'>('hierarchy');
   /** 当前学科（大方向根 id，undefined = 全部学科放一起看；m04332）。 */
   const [subjectId, setSubjectId] = useState<string | undefined>(undefined);
+  /** 树模型与布局由后端回包写入（M11.2）；null = 还没拿到任何一版。 */
+  const [tree, setTree] = useState<KnowledgeTree | null>(null);
   const [layout, setLayout] = useState<LayoutState | null>(null);
-  const [layouting, setLayouting] = useState(false);
+  const [layouting, setLayouting] = useState(true);
+  /** 降级/失败的提示（worker 起不来时给一句「已切回兼容模式」，不弹窗、不打断）。 */
+  const [layoutNotice, setLayoutNotice] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  /** 搜索命中（M11.4 走 backend；null = 没在搜索）。 */
+  const [hitIds, setHitIds] = useState<Set<string> | null>(null);
   const [tierFilter, setTierFilter] = useState<Set<KnowledgeTier>>(new Set());
   const rf = useRef<ReactFlowInstance<Node, Edge> | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -478,6 +238,12 @@ export function TreePage() {
   const [zoom, setZoom] = useState(1);
   /** 悬停的节点 id（m05256：关系线不再常驻，停在点上才画出它的关联/未看线）。 */
   const [hoverId, setHoverId] = useState<string | null>(null);
+  /** hoverId 的无延迟镜像：鼠标节点间移动时 onNodeMouseLeave 可能晚于 onNodeMouseEnter 派发。 */
+  const hoverRef = useRef<string | null>(null);
+  /** 右键菜单（M8.1）：此刻点的是哪个节点、菜单位置。 */
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
+  /** 悬浮详细窗（M8.1）：最多 3 个，旧的自动关。不压视图栈、不导航。 */
+  const [details, setDetails] = useState<Array<{ key: string; spec: FloatingDetailSpec }>>([]);
   /** 关系线是否全部常驻显示（默认关；给想一次看全的人一个开关）。 */
   const [showAllLinks, setShowAllLinks] = useState(false);
   const mergeNodesInto = useCognitionStore((s) => s.mergeNodesInto);
@@ -496,6 +262,36 @@ export function TreePage() {
     if (id === mergeSource) { setMergeSource(null); return; }
     setMergeConfirm({ target: id, duplicate: mergeSource });
   };
+  /** 开一个悬浮详细窗（M8.1）：同一个目标只保留一个窗，最多 3 个（旧的自动关）。 */
+  const openDetail = useCallback((spec: FloatingDetailSpec) => {
+    const key = spec.kind === 'term' ? 'term:' + spec.termKey : 'node:' + spec.nodeId;
+    setDetails((list) => capWindows([...list.filter((item) => item.key !== key), { key, spec }]));
+  }, []);
+
+  const closeDetail = useCallback((key: string) => {
+    setDetails((list) => list.filter((item) => item.key !== key));
+  }, []);
+
+  /** 树节点右键 → 菜单（M8.1）；band 标尺与 pending 不给菜单。 */
+  const onNodeContextMenu = useCallback((event: ReactMouseEvent, node: Node) => {
+    if (node.type !== 'concept') return;
+    event.preventDefault();
+    setContextMenu({ x: event.clientX, y: event.clientY, nodeId: node.id });
+  }, []);
+
+  /** 右键菜单里「悬浮详细」：建窗，不导航、不压栈。 */
+  const openNodeDetail = useCallback((nodeId: string) => {
+    const node = nodes[nodeId];
+    if (node === undefined) return;
+    openDetail({ kind: 'concept', nodeId, label: node.label });
+  }, [nodes, openDetail]);
+
+  /** 窗内点关键词胶囊：先解析/建点，再开新窗（不导航）。 */
+  const openConceptWindow = useCallback((canonicalKey: string, label: string) => {
+    const nodeId = resolveOrCreateConceptNode({ canonicalKey, label });
+    openDetail({ kind: 'concept', nodeId, label });
+  }, [openDetail]);
+
   const doMerge = () => {
     if (mergeConfirm === null) return;
     const dupLabel = nodes[mergeConfirm.duplicate]?.label ?? mergeConfirm.duplicate;
@@ -507,68 +303,124 @@ export function TreePage() {
     exitMerge();
   };
 
-  const tree = useMemo(() => buildKnowledgeTree({ nodes, edges, states, filter, ...(subjectId === undefined ? {} : { subjectId }) }), [nodes, edges, states, filter, subjectId]);
+  /**
+   * 建树 + 布局（M11.2）：先读上次布局缓存立刻出图，再向 backend 要新的一版替换。
+   * 失败一次（worker 挂了/起不来）就切 Inline 重试一次，仍然失败才把错误写在页面顶部。
+   */
+  useEffect(() => {
+    const input: TreeLayoutInput = {
+      nodes,
+      edges,
+      states,
+      batches,
+      filter,
+      ...(subjectId === undefined ? {} : { subjectId }),
+    };
+    const layoutOptions: TreeLayoutOptions = { sortMode };
+    const fingerprint = fingerprintTreeLayout(input, layoutOptions);
+    const cached = readLayoutCache(fingerprint);
+    if (cached !== null) {
+      setTree(cached.tree);
+      setLayout(cached.layout);
+      setLayouting(false);
+    } else {
+      setLayouting(true);
+    }
+    const controller = new AbortController();
+    let disposed = false;
+    const run = async (): Promise<void> => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const backend = getRetrievalBackend();
+        const requestId = nextRequestId('tree');
+        try {
+          const response: RetrievalResponse = await backend.request(
+            { kind: 'tree-layout', requestId, input, layout: layoutOptions },
+            { signal: controller.signal },
+          );
+          if (disposed || controller.signal.aborted) return;
+          if (!response.ok || response.kind !== 'tree-layout') {
+            setLayouting(false);
+            setLayoutNotice('布局没算出来：' + (response.ok ? '回包类型不对' : response.error));
+            return;
+          }
+          setTree(response.tree);
+          setLayout(response.layout);
+          setLayouting(false);
+          setLayoutNotice(null);
+          writeLayoutCache(fingerprint, { tree: response.tree, layout: response.layout });
+          return;
+        } catch (caught) {
+          if (disposed || controller.signal.aborted) return;
+          const message = caught instanceof Error ? caught.message : String(caught);
+          if (attempt === 0 && backend.kind === 'worker') {
+            // 兼容模式：结果完全一致，只是占主线程；提示一次就够，不弹窗。
+            fallbackToInlineBackend(message);
+            setLayoutNotice('布局线程没能接上，已切回兼容模式（结果一致，可能略慢）。');
+            continue;
+          }
+          setLayouting(false);
+          setLayoutNotice('布局没算出来：' + message);
+          return;
+        }
+      }
+    };
+    void run();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [nodes, edges, states, batches, filter, subjectId, sortMode]);
+
+  /** 搜索只搬 label（M11.4）：树变了才重算这份列表。 */
+  const searchLabels = useMemo(
+    () => (tree === null ? [] : tree.nodes.map((node) => ({ id: node.id, label: node.label }))),
+    [tree],
+  );
+
+  /**
+   * 搜索（M11.4）：150ms 防抖 + backend 请求；新结果没回来之前保留上一次命中集合，
+   * 这样输入过程中画面不会「一闪一闪清空再亮起」。
+   */
+  useEffect(() => {
+    const query = search.trim();
+    if (query.length === 0) {
+      setHitIds(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    let disposed = false;
+    const timer = window.setTimeout(() => {
+      const requestId = nextRequestId('search');
+      void getRetrievalBackend()
+        .request({ kind: 'search', requestId, input: { labels: searchLabels, query } }, { signal: controller.signal })
+        .then((response) => {
+          if (disposed || !response.ok || response.kind !== 'search') return;
+          setHitIds(new Set(response.ids));
+        })
+        .catch(() => { /* 旧结果保留：等下一次输入 */ });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchLabels, search]);
 
   /** 上次学习点（m07036）：最近一次打开过的节点，口径与入口页「继续上次学习」共用。 */
   const lastPoint = useMemo(() => findLastLearningPoint(nodes, states), [nodes, states]);
 
-  useEffect(() => {
-    if (tree.nodes.length === 0) { setLayout(null); return undefined; }
-    let cancelled = false;
-    setLayouting(true);
-    void buildFlow(tree, subjectId, sortMode).then((result) => {
-      if (cancelled) return;
-      setLayout(result);
-      setLayouting(false);
-    });
-    return () => { cancelled = true; };
-  }, [tree, subjectId, sortMode]);
+  const treeNodes = tree?.nodes ?? [];
+  const treeSubjects = tree?.subjects ?? [];
+  const treeStats = tree?.stats ?? EMPTY_STATS;
 
-  const fuse = useMemo(() => new Fuse(tree.nodes, { keys: ['label'], threshold: 0.4 }), [tree.nodes]);
-  const hitIds = useMemo(() => {
-    const query = search.trim();
-    if (query.length === 0) return null;
-    return new Set(fuse.search(query).map((r) => r.item.id));
-  }, [fuse, search]);
-
-  /** 悬停时「和这个点直接相连」的节点 id 集合；其余节点淡出，只留下这一小簇关系。 */
-  const hoverNeighbours = useMemo(() => {
-    // 「全部显示」只决定哪些线常驻，不该把悬停反馈一起关掉：早先这里 return null，
-    // 于是开着全部显示时鼠标放上去什么都不发生（用户 m10313）。现在两种模式都算邻域。
-    if (hoverId === null || layout === null) return null;
-    const rendered = new Set(layout.nodes.map((node) => node.id));
-    const set = new Set<string>([hoverId]);
-    for (const edge of layout.allEdges) {
-      if (edge.source === hoverId && rendered.has(edge.target)) set.add(edge.target);
-      if (edge.target === hoverId && rendered.has(edge.source)) set.add(edge.source);
-    }
-    return set;
-  }, [hoverId, layout]);
-
-  const displayNodes = useMemo<Node[]>(() => {
-    if (layout === null) return [];
-    return layout.nodes.map((node) => {
-      const dimmedByHover = hoverNeighbours !== null && !hoverNeighbours.has(node.id);
-      if (node.type !== 'concept') {
-        // 「未看」虚线节点不参与掌握度/层级筛选，但同样跟随悬停淡出
-        return { ...node, data: { ...(node.data as PendingData), dim: dimmedByHover, hovered: node.id === hoverId } };
-      }
-      const data = node.data as ConceptData;
-      const hidden = tierFilter.size > 0 && !tierFilter.has(data.tier);
-      const hit = (hitIds !== null && hitIds.has(node.id)) || (mergeMode && node.id === mergeSource);
-      return {
-        ...node,
-        hidden,
-        data: {
-          ...data,
-          hit,
-          flash: flashId === node.id,
-          hovered: node.id === hoverId,
-          dim: dimmedByHover || (hitIds !== null && !hit),
-        },
-      };
-    });
-  }, [layout, tierFilter, hitIds, mergeMode, mergeSource, hoverNeighbours, flashId]);
+  /**
+   * 渲染用的节点数组（M11.3）：悬停不再改这里（悬停走 DOM），
+   * 所以鼠标移动时这个数组的引用不变 → React Flow 不会重渲染节点，memo 组件 0 次渲染。
+   */
+  const displayNodes = useMemo<Node[]>(
+    () => buildDisplayNodes(layout, { tierFilter, hitIds, mergeMode, mergeSource, flashId }),
+    [layout, tierFilter, hitIds, mergeMode, mergeSource, flashId],
+  );
 
   /**
    * 参与「居中取景」的节点盒：只看筛选（掌握度 / 层级），不看悬停与搜索高亮。
@@ -584,13 +436,11 @@ export function TreePage() {
         const data = node.data as ConceptData;
         if (tierFilter.size > 0 && !tierFilter.has(data.tier)) continue;
       }
-      const styleWidth = typeof node.style?.width === 'number' ? node.style.width : Number(node.style?.width);
-      const styleHeight = typeof node.style?.height === 'number' ? node.style.height : Number(node.style?.height);
       boxes.push({
         x: node.position.x,
         y: node.position.y,
-        w: Number.isFinite(styleWidth) ? styleWidth : 160,
-        h: Number.isFinite(styleHeight) ? styleHeight : 46,
+        w: node.style.width,
+        h: node.style.height,
       });
     }
     return boxes;
@@ -624,11 +474,7 @@ export function TreePage() {
     const inst = rf.current;
     const node = layout?.nodes.find((item) => item.id === nodeId);
     if (inst === null || node === undefined) return false;
-    const rawWidth = Number(node.style?.width);
-    const rawHeight = Number(node.style?.height);
-    const w = Number.isFinite(rawWidth) ? rawWidth : 160;
-    const h = Number.isFinite(rawHeight) ? rawHeight : 46;
-    inst.setCenter(node.position.x + w / 2, node.position.y + h / 2, { zoom: 1.35, duration });
+    inst.setCenter(node.position.x + node.style.width / 2, node.position.y + node.style.height / 2, { zoom: 1.35, duration });
     return true;
   }, [layout]);
 
@@ -679,41 +525,49 @@ export function TreePage() {
     return () => { window.clearTimeout(timer); window.removeEventListener('resize', onResize); };
   }, [centerGraph]);
 
-  const displayEdges = useMemo<Edge[]>(() => {
-    if (layout === null) return [];
-    const hiddenIds = new Set(displayNodes.filter((n) => n.hidden).map((n) => n.id));
-    const out: Edge[] = [];
-    for (const edge of layout.edges) {
-      if (hiddenIds.has(edge.source) || hiddenIds.has(edge.target)) continue;
-      const kind = (edge.data as { kind?: string } | undefined)?.kind ?? 'parent';
-      const onHover = hoverId !== null && (edge.source === hoverId || edge.target === hoverId);
-      // 常驻的只有主干：其它关系要么开了「全部显示」，要么正在悬停这个点。
-      if (kind !== 'parent' && !showAllLinks && !onHover) continue;
-      // 开着「全部显示」时也要加粗悬停这一簇：线都在，但得看得出鼠标停的是谁的关系。
-      const emphasize = onHover;
-      out.push({
-        ...edge,
-        hidden: false,
-        ...(emphasize
-          ? {
-              style: {
-                ...edge.style,
-                opacity: kind === 'parent' ? 0.95 : 0.85,
-                strokeWidth: kind === 'parent' ? 1.8 : 1.3,
-              },
-              zIndex: 2,
-            }
-          : {}),
-      });
-    }
-    return out;
-  }, [layout, displayNodes, hoverId, showAllLinks]);
+  /**
+   * 边的显隐（M11.3）：只随 hoverId / 全部显示 / 搜索筛选变，不随鼠标在节点内移动变。
+   * 常驻的只有主干；关联线与未看线要么开了「全部显示」，要么正在悬停这个点。
+   */
+  const displayEdges = useMemo<Edge[]>(
+    () => buildDisplayEdges(layout, displayNodes, { hoverId, showAllLinks }),
+    [layout, displayNodes, hoverId, showAllLinks],
+  );
 
   useEffect(() => {
     if (hitIds === null || layout === null || rf.current === null) return;
     const first = layout.nodes.find((n) => hitIds.has(n.id));
     if (first !== undefined) rf.current.setCenter(first.position.x + 75, first.position.y + 20, { zoom: 1.1, duration: 400 });
   }, [hitIds, layout]);
+
+  /**
+   * 悬停（M11.3）：只写 DOM（data-hover-id / data-neighbour / data-hovered + 老类名），
+   * 不重算节点 data；React 只在 hoverId 变化时更新一次「画哪些边」。
+   */
+  const applyHover = useCallback((id: string | null) => {
+    applyTreeHoverHighlight(canvasRef.current, layout, id);
+  }, [layout]);
+
+  const setHover = useCallback((id: string | null) => {
+    hoverRef.current = id;
+    setHoverId(id);
+    applyHover(id);
+  }, [applyHover]);
+
+  const handleNodeEnter = useCallback((_event: ReactMouseEvent, node: Node) => {
+    // 难度标尺（band）只是刻度不是知识点，悬停它不该把整张图淡出（m10313）
+    if (node.type === 'band') { setHover(null); return; }
+    setHover(node.id);
+  }, [setHover]);
+
+  const handleNodeLeave = useCallback((_event: ReactMouseEvent, node: Node) => {
+    if (hoverRef.current === node.id) setHover(null);
+  }, [setHover]);
+
+  // DOM 被 React 重建（搜索/筛选/换布局）后把当前悬停的高亮重新贴上去。
+  useEffect(() => {
+    applyTreeHoverHighlight(canvasRef.current, layout, hoverId);
+  }, [layout, displayNodes, hoverId]);
 
   const [pendingBusy, setPendingBusy] = useState(false);
   const [pendingError, setPendingError] = useState<string | null>(null);
@@ -734,20 +588,22 @@ export function TreePage() {
   };
 
   /** 跨学科重叠的知识点（同时属于 ≥2 个学科）：图上给它们挂了「也属…」提示（m04332）。 */
-  const overlapCount = useMemo(() => tree.nodes.filter((node) => node.subjectIds.length >= 2).length, [tree]);
-  const currentSubject = subjectId === undefined ? undefined : tree.subjects.find((subject) => subject.id === subjectId);
+  const overlapCount = useMemo(() => treeNodes.filter((node) => node.subjectIds.length >= 2).length, [treeNodes]);
+  const currentSubject = subjectId === undefined ? undefined : treeSubjects.find((subject) => subject.id === subjectId);
 
   const tierCounts = useMemo(() => {
     const counts = new Map<KnowledgeTier, number>();
-    for (const node of tree.nodes) counts.set(node.tier, (counts.get(node.tier) ?? 0) + 1);
+    for (const node of treeNodes) counts.set(node.tier, (counts.get(node.tier) ?? 0) + 1);
     return counts;
-  }, [tree]);
+  }, [treeNodes]);
 
   const toggleTier = (tier: KnowledgeTier) => setTierFilter((prev) => {
     const next = new Set(prev);
     if (next.has(tier)) next.delete(tier); else next.add(tier);
     return next;
   });
+
+  const virtualize = layout !== null && layout.nodes.length > VIRTUALIZE_THRESHOLD;
 
   return (
     <div>
@@ -758,7 +614,7 @@ export function TreePage() {
           <div className="flex items-center gap-2">
             <Badge tone="outline">{layout !== null ? '关系图谱' : layouting ? '布局计算中…' : '暂无图谱'}</Badge>
             {currentSubject !== undefined ? <Badge tone="outline" icon={<Icon name="book" size={12} />}>{currentSubject.label}</Badge> : null}
-            <Badge tone="neutral">{tree.stats.total} 节点</Badge>
+            <Badge tone="neutral">{treeStats.total} 节点</Badge>
             {overlapCount > 0 ? (
               <Badge tone="outline" title="这些知识点同时挂在两门学科下（同一份学习记录），切到任一学科都能看到，并会互相提示。">跨学科重叠 {overlapCount}</Badge>
             ) : null}
@@ -766,7 +622,16 @@ export function TreePage() {
         }
       />
 
-      {tree.nodes.length === 0 ? (
+      {layoutNotice !== null ? (
+        <div className="mb-3 rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink-soft" role="status" data-layout-notice="true">{layoutNotice}</div>
+      ) : null}
+
+      {tree === null ? (
+        <Card flush className="flex items-center gap-2 p-4 text-sm text-ink-soft" data-layout-pending="true">
+          <Icon name="network" size={15} className="text-muted" />
+          {layouting ? '正在计算知识树的布局…' : '正在准备知识树…'}
+        </Card>
+      ) : treeNodes.length === 0 ? (
         <EmptyState
           icon="network"
           title="知识树还是空的"
@@ -775,14 +640,14 @@ export function TreePage() {
         />
       ) : (
         <>
-          {tree.subjects.length >= 2 ? (
+          {treeSubjects.length >= 2 ? (
             <Card flush className="mb-4 flex flex-wrap items-center gap-2 p-3">
               <span className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wider text-muted">
                 <Icon name="book" size={13} />学科分图
               </span>
               <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按学科分图">
                 <Chip selected={subjectId === undefined} onClick={() => setSubjectId(undefined)}>全部学科</Chip>
-                {tree.subjects.map((subject) => (
+                {treeSubjects.map((subject) => (
                   <Chip key={subject.id} selected={subjectId === subject.id} onClick={() => setSubjectId(subject.id)}>
                     {subject.label}（{subject.nodeIds.length}）
                   </Chip>
@@ -817,7 +682,7 @@ export function TreePage() {
           </Card>
 
           {/* 画布 + 右侧栏（用户 m05722：统计和图例都放到知识树页面右侧，删掉掌握度图例与所有解释小字） */}
-          <div className={['flex flex-col gap-4 lg:flex-row lg:items-stretch', tree.subjects.length >= 2 ? 'lg:h-[clamp(480px,calc(100vh-430px),900px)]' : 'lg:h-[clamp(520px,calc(100vh-350px),940px)]'].join(' ')}>
+          <div className={['flex flex-col gap-4 lg:flex-row lg:items-stretch', treeSubjects.length >= 2 ? 'lg:h-[clamp(480px,calc(100vh-430px),900px)]' : 'lg:h-[clamp(520px,calc(100vh-350px),940px)]'].join(' ')}>
             <div
               ref={canvasRef}
               data-labels={zoom >= 0.62 ? 'on' : 'off'}
@@ -842,6 +707,7 @@ export function TreePage() {
               nodes={displayNodes}
               edges={displayEdges}
               nodeTypes={nodeTypes}
+              onlyRenderVisibleElements={virtualize}
               onNodeClick={(_e, node) => {
                 if (node.type === 'pending') { void openPending(node.data as PendingData); return; }
                 if (node.type !== 'concept') return;
@@ -850,10 +716,15 @@ export function TreePage() {
               }}
               onInit={(inst) => { rf.current = inst; }}
               onMove={(_event, viewport) => setZoom(viewport.zoom)}
-              // 难度标尺（band）只是刻度不是知识点，悬停它不该把整张图淡出（m10313）
-              onNodeMouseEnter={(_event, node) => { if (node.type !== 'band') setHoverId(node.id); }}
-              onNodeMouseLeave={(_event, node) => setHoverId((prev) => (prev === node.id ? null : prev))}
-              onPaneClick={() => setHoverId(null)}
+              onMoveEnd={() => {
+                // 视口裁剪（>800 节点）会把滚出屏幕的节点卸载再重建；悬停高亮是命令式写 DOM 的，
+                // pan/zoom 停下来要重新贴一次，否则新挂载的邻域节点不带淡出。
+                if (hoverRef.current !== null) applyHover(hoverRef.current);
+              }}
+              onNodeContextMenu={onNodeContextMenu}
+              onNodeMouseEnter={handleNodeEnter}
+              onNodeMouseLeave={handleNodeLeave}
+              onPaneClick={() => { setHover(null); setContextMenu(null); }}
               minZoom={0.2}
               maxZoom={2.6}
               nodesDraggable={false}
@@ -863,10 +734,55 @@ export function TreePage() {
               <Controls showInteractive={false} />
 
             </ReactFlow>
+            {contextMenu !== null ? (() => {
+              const node = nodes[contextMenu.nodeId];
+              if (node === undefined) return null;
+              return (
+                <ContextMenu
+                  x={contextMenu.x}
+                  y={contextMenu.y}
+                  onClose={() => setContextMenu(null)}
+                  items={[
+                    {
+                      id: 'open',
+                      label: '进入学习',
+                      icon: 'chevron-right',
+                      onSelect: () => navigate('/node/' + encodeURIComponent(contextMenu.nodeId)),
+                    },
+                    {
+                      id: 'preview',
+                      label: '悬浮详细',
+                      icon: 'layers',
+                      onSelect: () => openNodeDetail(contextMenu.nodeId),
+                    },
+                    {
+                      id: 'bookmark',
+                      label: isBookmarked(bookmarks, node.canonicalKey) ? '取消收藏' : '收藏',
+                      icon: 'bookmark-plus',
+                      onSelect: () => toggleNodeBookmark(node),
+                    },
+                  ]}
+                />
+              );
+            })() : null}
+            {details.map((item, index) => (
+              <FloatingDetailWindow
+                key={item.key}
+                spec={item.spec}
+                stackIndex={index}
+                onClose={() => closeDetail(item.key)}
+                onOpenPage={(spec) => {
+                  if (spec.kind === 'term') navigate('/term/' + encodeURIComponent(spec.termKey));
+                  else navigate('/node/' + encodeURIComponent(spec.nodeId));
+                }}
+                onOpenTerm={(termKey, context) => openDetail({ kind: 'term', termKey, label: termKey, context })}
+                onOpenConcept={openConceptWindow}
+              />
+            ))}
               {/* 统计浮在画布右下角（用户 m05820：统计不放右侧栏，放到上面那块画布的右下角） */}
               <div className="pointer-events-none absolute bottom-3 right-3 z-10 max-w-[calc(100%-1.5rem)] rounded-lg border border-line bg-surface/95 px-3 py-2 shadow-card" data-stats-overlay="true">
                 <p className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted"><Icon name="chart" size={12} />统计</p>
-                <p className="mt-0.5 text-xs leading-5 text-ink-soft">共 {tree.stats.total} · 已学 {tree.stats.learned} · 薄弱 {tree.stats.weak} · 掌握 {tree.stats.mastered} · 未接触 {tree.stats.untouched}</p>
+                <p className="mt-0.5 text-xs leading-5 text-ink-soft">共 {treeStats.total} · 已学 {treeStats.learned} · 薄弱 {treeStats.weak} · 掌握 {treeStats.mastered} · 未接触 {treeStats.untouched}</p>
               </div>
           </div>
 

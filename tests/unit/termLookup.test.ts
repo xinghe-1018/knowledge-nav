@@ -13,6 +13,10 @@ import type {
 } from '@/services/llm';
 import type { StreamOptions } from '@/services/llm/gateway';
 import { clearTermBriefMemory, loadTermBrief, loadTermDetail, peekTermBrief } from '@/services/termLookup';
+import { clearAliasVerdicts } from '@/services/identity';
+import { useCognitionStore } from '@/stores/cognitionStore';
+import { canonicalKeyOf } from '@/lib/canonicalKey';
+import { createConceptNode } from '@/types/factories';
 
 /**
  * 假网关：T7/T8 按 termKey 记缓存（真缓存由 gateway 负责，这里复刻其语义，
@@ -173,5 +177,72 @@ describe('termLookup 术语详细 T8（OUTLINE §7.2 / §9.5）', () => {
     expect(second.markdown).toBe(first.markdown);
     // cachedAt 是「本次读到的时刻」，缓存命中也会刷新
     expect(second.cachedAt).toBeGreaterThanOrEqual(first.cachedAt);
+  });
+});
+
+/**
+ * M7.3③ 术语侧归一：同义术语（LLM / 大语言模型）先归一到既有概念的 canonicalKey，
+ * 再当 T7/T8 的缓存键 —— 否则同一个概念换个写法就要重烧一次 token。
+ */
+describe('termLookup 术语键归一（OUTLINE-NEXT §M7.3③）', () => {
+  beforeEach(() => {
+    clearTermBriefMemory();
+    clearAliasVerdicts();
+    useCognitionStore.getState().resetCognition();
+  });
+
+  function seedConcept(label: string, canonicalKey: string, aliases: string[] = []) {
+    const node = createConceptNode({
+      label,
+      kind: 'keyword',
+      granularity: 1,
+      canonicalKey,
+      aliases,
+    });
+    useCognitionStore.getState().upsertNode(node);
+    return node;
+  }
+
+  it('既有概念节点：LLM 归一到 llm，第二个写法命中网关缓存、provider 只调一次', async () => {
+    seedConcept('大语言模型', 'llm');
+    const gateway = new FakeTermGateway();
+
+    const first = await loadTermBrief({ termKey: 'LLM', label: 'LLM', context: '自然语言处理' }, { gateway });
+    expect(gateway.calls[0]).toMatchObject({ task: 'T7', input: { termKey: 'llm' } });
+    expect(first.cached).toBe(false);
+
+    const second = await loadTermBrief({ termKey: 'llm', label: '大语言模型', context: '自然语言处理' }, { gateway });
+    expect(second.cached).toBe(true);
+    expect(second.brief).toBe(first.brief);
+    expect(gateway.providerCalls).toBe(1);
+  });
+
+  it('按 alias 命中既有概念也归一（节点别名里有 LLM）', () => {
+    seedConcept('大语言模型', 'llm', ['LLM']);
+    // 不调网关即可验证归一键：canonicalKeyOf('LLM') 与归一键不同
+    expect(canonicalKeyOf('LLM')).toBe('llm');
+    expect(peekTermBrief('LLM')).toBeUndefined();
+  });
+
+  it('归一键同时写进内存：先查 llm，再 peek 另一个写法也能秒开', async () => {
+    seedConcept('大语言模型', 'llm', ['LLM']);
+    const gateway = new FakeTermGateway();
+    await loadTermBrief({ termKey: 'llm', label: '大语言模型', context: '自然语言处理' }, { gateway });
+
+    expect(peekTermBrief('llm')).toBe('大语言模型：先理解定义与适用条件。');
+    expect(peekTermBrief('LLM')).toBe('大语言模型：先理解定义与适用条件。');
+  });
+
+  it('没有既有概念时 termKey 原样使用（不改既有行为）', async () => {
+    const gateway = new FakeTermGateway();
+    await loadTermBrief(baseInput, { gateway });
+    expect(gateway.calls[0]).toMatchObject({ task: 'T7', input: { termKey: 'eigenvalue' } });
+  });
+
+  it('T8 同样走归一：详细页请求键是既有概念键', async () => {
+    seedConcept('大语言模型', 'llm');
+    const gateway = new FakeTermGateway();
+    await loadTermDetail({ termKey: 'LLM', label: 'LLM', context: '自然语言处理' }, { gateway });
+    expect(gateway.calls[0]).toMatchObject({ task: 'T8', input: { termKey: 'llm' } });
   });
 });

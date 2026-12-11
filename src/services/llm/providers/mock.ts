@@ -8,14 +8,22 @@ import { estimateTokens } from './types';
  */
 async function* partialSequence(object: unknown, steps = 4): AsyncIterable<unknown> {
   const record = typeof object === 'object' && object !== null ? (object as Record<string, unknown>) : {};
-  const full = typeof record.markdown === 'string' ? record.markdown : typeof record.brief === 'string' ? record.brief : '';
+  const markdown = typeof record.markdown === 'string' ? record.markdown : undefined;
+  const brief = typeof record.brief === 'string' ? record.brief : undefined;
+  // T12（随身问答）的流式正文在 answer 字段，其余任务用 markdown / brief。
+  const answer = typeof record.answer === 'string' ? record.answer : undefined;
+  const full = markdown ?? brief ?? answer ?? '';
   if (full.length === 0) {
     yield object;
     return;
   }
   for (let index = 1; index <= steps; index += 1) {
     const cut = Math.ceil((full.length * index) / steps);
-    yield { ...record, markdown: full.slice(0, cut), brief: full.slice(0, cut) };
+    yield {
+      ...record,
+      ...(markdown === undefined ? {} : { markdown: full.slice(0, cut), brief: full.slice(0, cut) }),
+      ...(answer === undefined ? {} : { answer: full.slice(0, cut) }),
+    };
   }
 }
 

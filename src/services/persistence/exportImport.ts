@@ -10,8 +10,9 @@
  * 这样「内存对象算出的 checksum」与「文件解析后再算」必然一致。
  */
 import { APP_VERSION } from '@/lib/constants';
+import { ASSISTANT_HISTORY_LIMIT, toAssistantRecords, useAssistantStore } from '@/stores/assistantStore';
 import type { Bookmark, ConceptNode, ExportBundle, ViewStackEntry } from '@/types';
-import { zExportBundle } from '@/types/schemas';
+import { zExportBundle, type AssistantMessageRecord } from '@/types/schemas';
 import type { CognitionSnapshot } from './db';
 
 /** 除 checksum 外的导出内容（算校验和时用）。 */
@@ -22,6 +23,11 @@ export interface BuildExportBundleOptions {
   includeContent?: boolean;
   /** 想学书签（m09891）；空清单时不写这个键，旧文件与新文件双向兼容（见 zExportBundle.bookmarks 注释）。 */
   bookmarks?: Bookmark[];
+  /**
+   * 随身问答历史（M9）。缺省从 assistantStore 现读（导出按钮的调用点很多，不该每个都记得传）；
+   * 合并导入时由 planMerge 的结果显式传入（见 mergeEngine.currentWorkspaceBundle 的注释）。
+   */
+  assistant?: AssistantMessageRecord[];
 }
 
 /**
@@ -79,6 +85,9 @@ export async function buildExportBundle(
 ): Promise<ExportBundle> {
   const includeContent = opts.includeContent ?? true;
   const bookmarks = [...(opts.bookmarks ?? [])].sort(byId);
+  const assistantRows = (opts.assistant ?? toAssistantRecords(useAssistantStore.getState().messages))
+    .slice(-ASSISTANT_HISTORY_LIMIT)
+    .sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const nodes = Object.values(snapshot.nodes)
     .map((node) => (includeContent ? node : stripNodeContent(node)))
     .sort(byId);
@@ -98,8 +107,9 @@ export async function buildExportBundle(
     quizSessions: Object.values(snapshot.quizSessions).sort(byId),
     selfReports: [...snapshot.selfReports],
     viewStack: [...viewStack],
-    // 空清单不写键：旧导出文件没有 bookmarks，重算 checksum 时也不能凭空多出一个 []。
+    // 空清单不写键：旧导出文件没有 bookmarks/assistant，重算 checksum 时也不能凭空多出一个 []。
     ...(bookmarks.length > 0 ? { bookmarks } : {}),
+    ...(assistantRows.length > 0 ? { assistant: assistantRows } : {}),
   };
 
   const checksum = await sha256Hex(stableStringify(payload));

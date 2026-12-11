@@ -268,6 +268,74 @@ const t4Spec: TaskPromptSpec = {
   },
 };
 
+/* --------------------------------- T12 ---------------------------------- */
+
+/**
+ * 随身问答（M9）：用户对当前页面追问，模型以学习教练口吻回答。
+ * 只答当前页/学习相关问题；不确定必须 disputed=true，不许编造页面没给的事实。
+ */
+const t12Spec: TaskPromptSpec = {
+  system: [
+    '你是一位陪着用户一起读当前页面的学习教练，正在回答用户关于这一页的追问。',
+    '必须遵守：',
+    '1) 只回答与当前页面内容、学习路径相关的问题；与学习无关的请求（写代码交付、情感陪聊、生成别的主题长文）礼貌拒绝，并给一个和当前页有关的替代问题；',
+    '2) 先给结论，再给一步能立刻做的动作；answer 不超过 1200 字，不要 Markdown 标题；',
+    '3) 只用上下文里真实存在的信息（页面标题、正文、父级路径、选中文字）；没给的细节不要编造，也不要说自己读到了没打开的页面；',
+    '4) 涉及你没把握、或页面没讲清的事实，disputed 置 true，并在回答里点明「哪一点不确定」；',
+    '5) 不引用不存在的来源；引用正文时用「这页里说……」，不要伪造书名或链接。',
+  ].join('\n'),
+  render: (input) => {
+    const data = asDict(input);
+    const question = readText(data.question);
+    const history = Array.isArray(data.history) ? data.history : [];
+    const context = asDict(data.context);
+    const lines = [
+      '任务：回答用户对当前页面内容的追问（随身问答）。',
+      '',
+      '- question（用户追问）：',
+      quotedBlock(question),
+    ];
+
+    if (history.length > 0) {
+      lines.push('', '- 最近对话（由早到晚，只用来衔接指代；不要复述）：');
+      for (const item of history) {
+        const entry = asDict(item);
+        lines.push('  ' + (entry.role === 'assistant' ? '助手' : '用户') + '：' + readText(entry.text, '（空）'));
+      }
+    }
+
+    lines.push('', '- 当前页面上下文：');
+    lines.push('  route：' + readText(context.route, '（未知）'));
+    if (typeof context.nodeLabel === 'string' && context.nodeLabel.length > 0) {
+      lines.push('  当前节点：' + context.nodeLabel);
+    }
+    if (typeof context.termKey === 'string' && context.termKey.length > 0) {
+      lines.push('  当前术语 key：' + context.termKey);
+    }
+    const pathLabels = readStringArray(context.pathLabels);
+    if (pathLabels.length > 0) lines.push('  上级路径（近→远）：' + pathLabels.join(' / '));
+    if (typeof context.excerpt === 'string' && context.excerpt.length > 0) {
+      lines.push('  用户选中的文字：', quotedBlock(context.excerpt));
+    }
+    if (typeof context.markdown === 'string' && context.markdown.length > 0) {
+      lines.push('  当前页正文（可能已截断）：', quotedBlock(context.markdown));
+    } else {
+      lines.push('  当前页正文：（这一页没有可读正文）');
+    }
+
+    lines.push(
+      '',
+      '输出要求：',
+      '- answer：直接回答，≤1200 字；短句、口语，不用 Markdown 标题；结尾给一个下一步动作或一句追问。',
+      '- suggestions：1–3 条用户可能接着问的短问题，每条 ≤30 字，不要编号、不要堆问号。',
+      '- usedContext：真的用到了上面的页面上下文才填 true。',
+      '- disputed：回答里有你没把握、或页面没给依据的部分填 true，否则 false。',
+      '只输出 JSON：{"answer":"≤1200 字","suggestions":["≤30 字"],"usedContext":true,"disputed":false}。',
+    );
+    return lines.join('\n');
+  },
+};
+
 /* ---------------------------- T5–T10 通用兜底 ---------------------------- */
 
 /**
@@ -294,4 +362,5 @@ export const TASK_PROMPT_SPECS: Record<LlmTaskId, TaskPromptSpec> = {
   T9: CONTENT_TASK_PROMPTS.T9 ?? universalSpec('T9'),
   T10: CONTENT_TASK_PROMPTS.T10 ?? universalSpec('T10'),
   T11: CONTENT_TASK_PROMPTS.T11 ?? universalSpec('T11'),
+  T12: t12Spec,
 };

@@ -18,6 +18,7 @@ import {
   useCognitionStore,
 } from '@/stores/cognitionStore';
 import { getSettings, useSettingsStore } from '@/stores/settingsStore';
+import { ASSISTANT_HISTORY_LIMIT, toAssistantRecords, useAssistantStore } from '@/stores/assistantStore';
 import { useBookmarkStore } from '@/stores/bookmarkStore';
 import { useViewStore } from '@/stores/viewStore';
 import { newId } from '@/lib/id';
@@ -44,6 +45,7 @@ import {
   type BackupRow,
   type CognitionSnapshot,
 } from './db';
+import type { AssistantMessageRecord } from '@/types/schemas';
 import { stableStringify } from './exportImport';
 
 export interface MergeSummary {
@@ -55,6 +57,8 @@ export interface MergeSummary {
   addedBatches: number;
   /** 想学书签（m09891）：按 canonicalKey 去重后新增的条数。 */
   addedBookmarks: number;
+  /** 随身问答历史（M9）：按消息 id 去重后新增的条数。 */
+  addedAssistant: number;
 }
 
 export interface MergeConflict {
@@ -66,7 +70,12 @@ export interface MergeConflict {
 }
 
 export interface PlanMergeResult {
-  merged: { snapshot: CognitionSnapshot; viewStack: ViewStackEntry[]; bookmarks: Bookmark[] };
+  merged: {
+    snapshot: CognitionSnapshot;
+    viewStack: ViewStackEntry[];
+    bookmarks: Bookmark[];
+    assistant: AssistantMessageRecord[];
+  };
   summary: MergeSummary;
   conflicts: MergeConflict[];
 }
@@ -76,6 +85,8 @@ export interface MergeLocalState {
   viewStack: ViewStackEntry[];
   /** 本机想学书签；缺省按空清单处理（旧调用方/测试不必改）。 */
   bookmarks?: Bookmark[];
+  /** 本机问答历史（M9）；缺省从 assistantStore 现读（旧调用方/测试不必改）。 */
+  assistant?: AssistantMessageRecord[];
 }
 
 function edgeKeyOf(edge: Edge): string {
@@ -136,6 +147,7 @@ export function planMerge(
     addedReports: 0,
     addedBatches: 0,
     addedBookmarks: 0,
+    addedAssistant: 0,
   };
   const conflicts: MergeConflict[] = [];
 
@@ -292,12 +304,34 @@ export function planMerge(
     summary.addedBookmarks += 1;
   }
 
+  // 第七轮：随身问答历史（M9）。按消息 id 去重（同一份导出重复导入不叠加）；
+  // nodeId 跟着节点重映射，悬空就丢掉 —— 助手窗里的「这条回答属于哪一页」指到不存在的节点只会死链。
+  const localAssistant = local.assistant ?? toAssistantRecords(useAssistantStore.getState().messages);
+  const assistant: AssistantMessageRecord[] = [...localAssistant];
+  const assistantIds = new Set(assistant.map((message) => message.id));
+  for (const message of incoming.assistant ?? []) {
+    if (assistantIds.has(message.id)) continue;
+    const mappedNodeId = message.nodeId === undefined ? undefined : remap(message.nodeId);
+    const next: AssistantMessageRecord = {
+      ...message,
+      ...(mappedNodeId !== undefined && nodes[mappedNodeId] !== undefined ? { nodeId: mappedNodeId } : {}),
+    };
+    if (next.nodeId !== undefined && nodes[next.nodeId] === undefined) delete next.nodeId;
+    assistantIds.add(next.id);
+    assistant.push(next);
+    summary.addedAssistant += 1;
+  }
+  const mergedAssistant = assistant
+    .sort((left, right) => left.at - right.at || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+    .slice(-ASSISTANT_HISTORY_LIMIT);
+
   return {
     merged: {
       snapshot: { nodes, edges, states, batches, quizSessions, selfReports },
       // 视图栈用本地现场：远端的历史栈指向的会话/批次未必还在，恢复它只会得到死链。
       viewStack: [...local.viewStack],
       bookmarks,
+      assistant: mergedAssistant,
     },
     summary,
     conflicts,
@@ -385,6 +419,10 @@ function currentWorkspaceBundle(): ExportBundle {
     ...(useBookmarkStore.getState().bookmarks.length > 0
       ? { bookmarks: useBookmarkStore.getState().bookmarks }
       : {}),
+    // 问答历史（M9）：备份恢复要能把它一起带回；空白历史不写这个键。
+    ...(useAssistantStore.getState().messages.length > 0
+      ? { assistant: toAssistantRecords(useAssistantStore.getState().messages) }
+      : {}),
   };
 }
 
@@ -394,7 +432,14 @@ export async function applyOverwrite(bundle: ExportBundle, opts: ApplyOverwriteO
   // 设置默认不动（m10449）：导入别人的数据不该改我的模型/主题/参数。
   const nextSettings: Settings | null =
     opts.restoreSettings === true && bundle.settings !== undefined
-      ? { ...bundle.settings, apiKey: currentSettings().apiKey }
+      // 两个 key（模型 / 助手）都只留在本机，导入别人的数据不会覆盖；其余字段缺省落回本机现状，
+      // 再交给 zSettings.parse 补 M8.3/M9 新增的可选字段（旧导出没有这些键）。
+      ? zSettings.parse({
+          ...currentSettings(),
+          ...bundle.settings,
+          apiKey: currentSettings().apiKey,
+          assistantApiKey: currentSettings().assistantApiKey,
+        })
       : null;
 
   await defaultDb.transaction(
@@ -408,6 +453,7 @@ export async function applyOverwrite(bundle: ExportBundle, opts: ApplyOverwriteO
       defaultDb.selfReports,
       defaultDb.viewStack,
       defaultDb.bookmarks,
+      defaultDb.assistantMessages,
       defaultDb.settings,
       defaultDb.meta,
       defaultDb.backups,
@@ -422,6 +468,7 @@ export async function applyOverwrite(bundle: ExportBundle, opts: ApplyOverwriteO
       await defaultDb.selfReports.clear();
       await defaultDb.viewStack.clear();
       await defaultDb.bookmarks.clear();
+      await defaultDb.assistantMessages.clear();
 
       const nodes = Object.values(snapshot.nodes);
       if (nodes.length > 0) await defaultDb.nodes.bulkPut(nodes);
@@ -436,6 +483,8 @@ export async function applyOverwrite(bundle: ExportBundle, opts: ApplyOverwriteO
       if (bundle.viewStack.length > 0) await defaultDb.viewStack.bulkAdd(bundle.viewStack);
       const incomingBookmarks = bundle.bookmarks ?? [];
       if (incomingBookmarks.length > 0) await defaultDb.bookmarks.bulkPut(incomingBookmarks);
+      const incomingAssistant = bundle.assistant ?? [];
+      if (incomingAssistant.length > 0) await defaultDb.assistantMessages.bulkPut(incomingAssistant);
 
       if (nextSettings !== null) await defaultDb.settings.put({ key: SETTINGS_KEY, value: nextSettings });
       await defaultDb.meta.put({ key: LAST_SAVED_AT_KEY, value: Date.now() });
@@ -446,6 +495,8 @@ export async function applyOverwrite(bundle: ExportBundle, opts: ApplyOverwriteO
   useViewStore.getState().hydrateStack(bundle.viewStack);
   // 覆盖导入 = 整库替换，书签也按文件走（文件里没有就是空清单）
   useBookmarkStore.getState().hydrate(bundle.bookmarks ?? []);
+  // 问答历史（M9）同理：文件里没有就清空本地会话（备份恢复也走这条路径）
+  useAssistantStore.getState().hydrate(bundle.assistant ?? []);
   // 设置：默认保持本机现状；仅恢复备份时按备份走，apiKey 永远保留本机值。
   if (nextSettings !== null) useSettingsStore.getState().update(nextSettings);
 }

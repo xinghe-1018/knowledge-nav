@@ -21,6 +21,7 @@ import type {
   UserNodeState,
   ViewStackEntry,
 } from '@/types';
+import type { AssistantMessageRecord } from '@/types/schemas';
 
 /** 数据库名（§10）。 */
 export const DB_NAME = 'knowledge-nav';
@@ -81,6 +82,8 @@ export interface WorkspaceSnapshot {
   viewStack: ViewStackEntry[];
   /** 想学书签（m09891）；旧库没有这张表时为空数组。 */
   bookmarks: Bookmark[];
+  /** 随身问答历史（M9）；旧库没有这张表时为空数组。 */
+  assistantMessages: AssistantMessageRecord[];
   settings: Settings | undefined;
   lastSavedAt: number | undefined;
 }
@@ -94,6 +97,7 @@ export class KnowledgeNavDb extends Dexie {
   selfReports!: Table<PersistedSelfReport, number>;
   viewStack!: Table<PersistedViewStackEntry, number>;
   bookmarks!: Table<Bookmark, string>;
+  assistantMessages!: Table<AssistantMessageRecord, string>;
   settings!: Table<SettingsRow, string>;
   meta!: Table<MetaRow, string>;
   backups!: Table<BackupRow, string>;
@@ -120,6 +124,9 @@ export class KnowledgeNavDb extends Dexie {
     // version(3)：想学书签（m09891）。单独一张表而不是塞进 nodes/states：
     // 书签是用户意图，不是认知记录；候选书签还没有节点（H4 懒生成），主键只能是自己的 id。
     this.version(3).stores({ bookmarks: 'id, canonicalKey, status, createdAt' });
+    // version(4)：随身问答历史（M9）。单独一张表：问答是会话记录，不是认知数据，
+    // 200 条上限与「流式期间不写库」的写入策略都在 store/autoSave 层控制。
+    this.version(4).stores({ assistantMessages: 'id, nodeId, at' });
   }
 }
 
@@ -146,11 +153,24 @@ export async function readWorkspace(source: KnowledgeNavDb): Promise<WorkspaceSn
       source.selfReports,
       source.viewStack,
       source.bookmarks,
+      source.assistantMessages,
       source.settings,
       source.meta,
     ],
     async () => {
-      const [nodeRows, edgeRows, stateRows, batchRows, sessionRows, reportRows, viewRows, bookmarkRows, settingRow, metaRow] =
+      const [
+        nodeRows,
+        edgeRows,
+        stateRows,
+        batchRows,
+        sessionRows,
+        reportRows,
+        viewRows,
+        bookmarkRows,
+        assistantRows,
+        settingRow,
+        metaRow,
+      ] =
         await Promise.all([
           source.nodes.toArray(),
           source.edges.toArray(),
@@ -160,6 +180,7 @@ export async function readWorkspace(source: KnowledgeNavDb): Promise<WorkspaceSn
           source.selfReports.toArray(),
           source.viewStack.toArray(),
           source.bookmarks.toArray(),
+          source.assistantMessages.toArray(),
           source.settings.get(SETTINGS_KEY),
           source.meta.get(LAST_SAVED_AT_KEY),
         ]);
@@ -177,6 +198,11 @@ export async function readWorkspace(source: KnowledgeNavDb): Promise<WorkspaceSn
         snapshot,
         viewStack: viewRows.map(withoutSeq),
         bookmarks: bookmarkRows,
+        // 问答历史按时间排序返回：表主键是 id，toArray() 的顺序没有语义，
+        // 而恢复/导出都按 at 理解先后（同 at 再按 id 稳定）。
+        assistantMessages: assistantRows.sort(
+          (left, right) => left.at - right.at || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+        ),
         settings: settingRow?.value,
         lastSavedAt: typeof metaRow?.value === 'number' ? metaRow.value : undefined,
       };
@@ -196,6 +222,7 @@ export async function writeWorkspace(
   settings: Settings,
   viewStack: ViewStackEntry[],
   bookmarks: Bookmark[] = [],
+  assistantMessages: AssistantMessageRecord[] = [],
 ): Promise<void> {
   const savedAt = Date.now();
   const nodes = Object.values(snapshot.nodes);
@@ -214,6 +241,7 @@ export async function writeWorkspace(
       source.selfReports,
       source.viewStack,
       source.bookmarks,
+      source.assistantMessages,
       source.settings,
       source.meta,
     ],
@@ -227,6 +255,7 @@ export async function writeWorkspace(
         source.selfReports.clear(),
         source.viewStack.clear(),
         source.bookmarks.clear(),
+        source.assistantMessages.clear(),
       ]);
 
       if (nodes.length > 0) await source.nodes.bulkPut(nodes);
@@ -237,6 +266,7 @@ export async function writeWorkspace(
       if (snapshot.selfReports.length > 0) await source.selfReports.bulkAdd(snapshot.selfReports);
       if (viewStack.length > 0) await source.viewStack.bulkAdd(viewStack);
       if (bookmarks.length > 0) await source.bookmarks.bulkPut(bookmarks);
+      if (assistantMessages.length > 0) await source.assistantMessages.bulkPut(assistantMessages);
 
       await source.settings.put({ key: SETTINGS_KEY, value: settings });
       await source.meta.put({ key: LAST_SAVED_AT_KEY, value: savedAt });
@@ -265,6 +295,7 @@ export async function clearWorkspaceIn(source: KnowledgeNavDb): Promise<void> {
       source.selfReports,
       source.viewStack,
       source.bookmarks,
+      source.assistantMessages,
       source.meta,
     ],
     async () => {
@@ -277,6 +308,7 @@ export async function clearWorkspaceIn(source: KnowledgeNavDb): Promise<void> {
         source.selfReports.clear(),
         source.viewStack.clear(),
         source.bookmarks.clear(),
+        source.assistantMessages.clear(),
         source.meta.clear(),
       ]);
     },

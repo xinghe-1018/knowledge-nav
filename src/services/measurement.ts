@@ -23,6 +23,7 @@ import {
 } from './quizEngine';
 import { confirmSelfReport, extractSelfReport, type SelfReportDraft } from './selfReport';
 import { initializeFromSelfReport } from './genealogy';
+import { findExistingConcept } from './identity';
 
 /** 网关 → 引擎所需的窄接口（只暴露 T2/T3/T4）。 */
 export const measurementLlm: QuizLlm & {
@@ -32,12 +33,22 @@ export const measurementLlm: QuizLlm & {
     llmGateway.run(task, input as never, options) as Promise<{ output: unknown }>,
 };
 
-/** 在 cognitionStore 里按 canonicalKey 找节点；没有就建壳节点并入库（懒生成：内容仍由点开时 T6 生成）。 */
+/**
+ * 在 cognitionStore 里按 canonicalKey / label / aliases 找节点；没有就建壳节点并入库
+ * （懒生成：内容仍由点开时 T6 生成）。
+ *
+ * M7.3：以前只比 canonicalKey，测量流程拿到的 label 稍一换写法（「大语言模型」vs「LLM」）
+ * 就会造出两个孤立节点。现在 canonicalKey 仍是第一道（精确、最便宜），没命中再用
+ * 确定性归一（label / aliases）兜一层。测量流程保持**同步**——它建的是方向/子领域节点，
+ * 不需要也不该为一次点击挂 3 秒的 T9 判定；异步别名判定在 identity.resolveConceptNodeWithAliases。
+ */
 export function resolveOrCreateConceptNode(input: { canonicalKey: string; label: string; granularity?: number }): string {
   const store = useCognitionStore.getState();
   for (const node of Object.values(store.nodes)) {
     if (node.canonicalKey === input.canonicalKey) return node.id;
   }
+  const existing = findExistingConcept(input.label);
+  if (existing !== null && existing.nodeId !== undefined) return existing.nodeId;
   const node: ConceptNode = createConceptNode({
     label: input.label,
     // 粒度 0 = 方向节点（§5 kind 三态）；其余按关键词

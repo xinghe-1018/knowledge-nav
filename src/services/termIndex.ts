@@ -9,7 +9,6 @@
  * 学科归属直接用 subjects.ts 的索引：一个术语被哪些学科下的知识点提到，就出现在那几个分组里；
  * 没有任何学科归属的知识点（例如还没选方向的散点）提到它时，落到「未归类」。
  */
-import { useCognitionStore } from '@/stores/cognitionStore';
 import { canonicalKeyOf } from '@/lib/canonicalKey';
 import { splitMarkup } from '@/services/markup';
 import { buildSubjectIndex, type SubjectInfo } from '@/services/subjects';
@@ -68,13 +67,13 @@ export interface BuildTermIndexOptions {
 }
 
 /**
- * 建术语库索引。纯函数（默认参数才读 store 快照），便于单测。
+ * 建术语库索引。纯函数：所有输入显式传入（M11.4 起它也在 Web Worker 里跑，
+ * 所以不 import cognitionStore）。
  */
 export function buildTermIndex(options: BuildTermIndexOptions = {}): TermIndex {
-  const snapshot = useCognitionStore.getState();
-  const nodes = options.nodes ?? snapshot.nodes;
-  const edges = options.edges ?? snapshot.edges;
-  const states = options.states ?? snapshot.states;
+  const nodes = options.nodes ?? {};
+  const edges = options.edges ?? {};
+  const states = options.states ?? {};
   const subjectIndex = buildSubjectIndex(nodes, edgeListOf(edges));
   const subjectById = new Map(subjectIndex.subjects.map((subject) => [subject.id, subject]));
 

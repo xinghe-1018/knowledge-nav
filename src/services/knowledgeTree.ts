@@ -8,9 +8,10 @@
  * - 成环的数据（导入/合并/手滑）必须在这里切断，否则布局与递归都会死循环；
  * - 筛选不裁剪祖先：只看「薄弱」时仍保留根到该节点的路径，否则树会突然变成一堆孤岛。
  *
- * 本文件是纯函数（不读 store 也能用），默认参数才去读 store 快照，便于单测。
+ * 本文件是纯函数：所有输入显式传入。M11.2 起它还要在 Web Worker 里跑，
+ * 所以**不 import cognitionStore**（那会把 zustand/react 一起拖进 worker）；
+ * 调用点自己从 store 取 nodes/edges/states/batches 传进来。
  */
-import { useCognitionStore } from '@/stores/cognitionStore';
 import type { CandidateBatch, CandidateItem, ConceptNode, Edge, Mastery, QuizDifficulty, UserNodeState } from '@/types';
 import { buildSubjectIndex, type SubjectInfo } from '@/services/subjects';
 import { clampDifficulty, estimateDifficultyByStructure, resolveNodeDifficulty, type DifficultySource } from '@/services/difficulty';
@@ -277,14 +278,13 @@ export function ancestorPathOf(
 
 /**
  * 由节点/边/状态构建树模型。
- * 默认读 cognitionStore 快照；测试可直接传三个 map。
+ * 全参数显式传入（缺省当空图处理）：这样它既能在主线程直接调，也能在 worker 里调。
  */
 export function buildKnowledgeTree(options: BuildKnowledgeTreeOptions = {}): KnowledgeTree {
-  const storeSnapshot = useCognitionStore.getState();
-  const nodes = options.nodes ?? storeSnapshot.nodes;
-  const edges: EdgeCollection = options.edges ?? storeSnapshot.edges;
-  const states = options.states ?? storeSnapshot.states;
-  const batches = options.batches ?? storeSnapshot.batches;
+  const nodes = options.nodes ?? {};
+  const edges: EdgeCollection = options.edges ?? {};
+  const states = options.states ?? {};
+  const batches = options.batches ?? {};
   const filter = options.filter ?? 'all';
 
   const { parentOf, crossLinks } = resolveParents(nodes, edges);
