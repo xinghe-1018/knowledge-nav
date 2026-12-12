@@ -668,6 +668,44 @@ test.describe('正文标记导航（H8 / H10）', () => {
     await expect(page.locator('main h1').first()).toContainText('算法');
   });
 
+  test('悬浮窗可缩放：拖右下角 / 方向键，尺寸记住，下缘无投影（m12289 / m12312）', async ({ page }) => {
+    await pickDirection(page);
+    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await answerUntilReport(page);
+    await page.getByRole('button', { name: '进入' }).first().click();
+    await page.locator('main').getByRole('button', { name: /相关术语：算法/ }).click();
+    const win = page.getByRole('dialog', { name: '术语：算法' });
+    await expect(win).toBeVisible();
+    // m12312：两个悬浮窗下缘的硬投影去掉
+    await expect(win).toHaveCSS('box-shadow', 'none');
+    const before = await win.boundingBox();
+    expect(before).not.toBeNull();
+    const handle = win.getByRole('separator', { name: '调整窗口大小' });
+    await expect(handle).toBeVisible();
+    const hb = await handle.boundingBox();
+    expect(hb).not.toBeNull();
+    const cx = hb!.x + hb!.width / 2;
+    const cy = hb!.y + hb!.height / 2;
+    // 拖右下角放大
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 140, cy + 90, { steps: 6 });
+    await page.mouse.up();
+    const grown = await win.boundingBox();
+    expect(grown!.width).toBeGreaterThan(before!.width + 100);
+    expect(grown!.height).toBeGreaterThan(before!.height + 60);
+    // 键盘也能调：把手聚焦后按方向键缩小
+    await handle.focus();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowUp');
+    const shrunk = await win.boundingBox();
+    expect(shrunk!.width).toBeLessThan(grown!.width);
+    // 尺寸记住了（按窗种类存 detail），下次开窗沿用
+    const stored = await page.evaluate(() => localStorage.getItem('kn:float-size:detail'));
+    expect(stored).toContain('width');
+  });
+
   test('H9+：术语里再进一个术语，回退按钮显示「返回上一个术语」并回到上一个术语（m04513）', async ({ page }) => {
     await pickDirection(page);
     await page.getByRole('button', { name: '直接开始小测' }).click();
@@ -1285,6 +1323,9 @@ test.describe('难度：知识树按难易排序 + 学习时标注（m06170）',
     // 切「由易到难」：按难度分 5 条横带，上一带的每个点都在下一带上方
     await page.getByRole('button', { name: '由易到难' }).click();
     await expect.poll(async () => await page.locator('.react-flow__node').filter({ has: page.locator('[data-tier]') }).count(), { timeout: 15000 }).toBe(4);
+    // 难度视图的特征是 5 条横带标尺（band 节点只在「由易到难」里出现）：
+    // 等它们出来再量坐标，否则可能量到切布局前的旧位置（两个深度相同的节点同 y，偶发相等断言失败）
+    await expect.poll(async () => await page.locator('.react-flow__node-band').count(), { timeout: 15000 }).toBe(5);
     const bands = await page.evaluate(() => {
       const rows = Array.from(document.querySelectorAll('.react-flow__node [data-tier]'));
       return rows.map((el) => {

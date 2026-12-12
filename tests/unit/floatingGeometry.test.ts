@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   capWindows,
   clampRect,
+  clampSize,
   initialRect,
   MAX_FLOATING_WINDOWS,
   menuPosition,
+  readStoredSize,
+  resizeRect,
+  writeStoredSize,
 } from '@/components/floating/geometry';
 
 describe('clampRect（M8.1 悬浮窗几何）', () => {
@@ -84,5 +88,47 @@ describe('capWindows（最多 3 个窗，超出关最旧）', () => {
 
   it('上限常量是 3', () => {
     expect(MAX_FLOATING_WINDOWS).toBe(3);
+  });
+});
+
+describe('clampSize / resizeRect（M12.1 悬浮窗缩放）', () => {
+  const viewport = { width: 1200, height: 800 };
+
+  it('放大：左上角不动，宽高一起变大（尺寸只由按下时尺寸 + 累计位移算）', () => {
+    const rect = resizeRect({ x: 100, y: 120, width: 420, height: 520 }, { width: 120, height: 60 }, viewport);
+    expect(rect).toEqual({ x: 100, y: 120, width: 540, height: 580 });
+  });
+
+  it('不会缩到最小尺寸以下', () => {
+    const rect = resizeRect({ x: 100, y: 120, width: 420, height: 520 }, { width: -999, height: -999 }, viewport);
+    expect(rect).toEqual({ x: 100, y: 120, width: 320, height: 240 });
+  });
+
+  it('拖到视口之外时宽度封顶（留 8px 边），且窗口被整体挪回界内', () => {
+    const rect = resizeRect({ x: 900, y: 500, width: 420, height: 520 }, { width: 900, height: 900 }, viewport);
+    expect(rect.width).toBe(1200 - 16);
+    expect(rect.height).toBe(800 - 16);
+    expect(rect.x).toBe(8);
+    expect(rect.y).toBe(8);
+  });
+
+  it('贴右下角的窗口也能放大（窗口往左上让，不卡在最小宽度）', () => {
+    const rect = resizeRect({ x: 1100, y: 760, width: 320, height: 240 }, { width: 200, height: 100 }, viewport);
+    expect(rect.width).toBe(520);
+    expect(rect.height).toBe(340);
+    expect(rect.x).toBe(1200 - 520 - 8);
+    expect(rect.y).toBe(800 - 340 - 8);
+  });
+
+  it('clampSize 在小视口下取视口上限而不是最小尺寸', () => {
+    const size = clampSize({ width: 900, height: 900 }, { width: 500, height: 400 });
+    expect(size).toEqual({ width: 500 - 16, height: 400 - 16 });
+  });
+});
+
+describe('悬浮窗尺寸记忆（localStorage 不可用时静默降级）', () => {
+  it('node 环境（没有 window）读返回 null、写不抛错', () => {
+    expect(readStoredSize('detail')).toBeNull();
+    expect(() => writeStoredSize('detail', { width: 500, height: 600 })).not.toThrow();
   });
 });

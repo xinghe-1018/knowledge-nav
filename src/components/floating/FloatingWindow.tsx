@@ -1,11 +1,25 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon, type IconName } from '../ui/Icon';
-import { clampRect, initialRect, type Rect } from './geometry';
+import {
+  clampRect,
+  clampSize,
+  initialRect,
+  MIN_FLOATING_HEIGHT,
+  MIN_FLOATING_WIDTH,
+  FLOATING_RESIZE_STEP,
+  readStoredSize,
+  resizeRect,
+  writeStoredSize,
+  type Rect,
+} from './geometry';
 
 /**
  * 通用悬浮窗（M8.1，OUTLINE-NEXT §4 M8.1）：**不压视图栈**、非模态、可拖、Esc 关最上层。
  * M9 的随身问答窗也复用它，所以这里不做业务逻辑，只负责壳与交互。
+ *
+ * M12.1：右下角可拖拽缩放（键盘方向键也能调、双击恢复默认），尺寸按 sizeKey 记进 localStorage；
+ * 窗口下缘的硬投影已去掉（用户 m12310：两个悬浮窗下面那条影子）。
  */
 
 export interface FloatingWindowProps {
@@ -25,6 +39,12 @@ export interface FloatingWindowProps {
   /** 标题栏与正文之间的附加条（术语窗的「简介 / 详解」tab 放这里，不随正文滚走）。 */
   headerExtra?: ReactNode;
   busy?: boolean;
+  /** 是否允许拖右下角缩放（默认允许；两个悬浮窗都要）。 */
+  resizable?: boolean;
+  /** 记住尺寸的键（如 'detail' / 'assistant'）。不传则不跨开窗记忆。 */
+  sizeKey?: string;
+  minWidth?: number;
+  minHeight?: number;
   children: ReactNode;
 }
 
@@ -45,19 +65,38 @@ export function FloatingWindow({
   footer,
   headerExtra,
   busy = false,
+  resizable = true,
+  sizeKey,
+  minWidth = MIN_FLOATING_WIDTH,
+  minHeight = MIN_FLOATING_HEIGHT,
   children,
 }: FloatingWindowProps) {
   const idRef = useRef<symbol>(Symbol('floating-window'));
   const panelRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ pointerId: number; dx: number; dy: number } | null>(null);
+  const resizeRef = useRef<{ pointerId: number; startX: number; startY: number; width: number; height: number } | null>(null);
+  const rectRef = useRef<Rect | null>(null);
+  const minSize = { width: minWidth, height: minHeight };
+
   const [rect, setRect] = useState<Rect>(() => {
     const viewport = { width: window.innerWidth, height: window.innerHeight };
-    const base = initial
-      ? { ...initial, width, height }
-      : initialRect(width, height, viewport);
+    const stored = sizeKey ? readStoredSize(sizeKey) : null;
+    const size = clampSize(
+      { width: stored?.width ?? width, height: stored?.height ?? height },
+      viewport,
+      minSize,
+    );
+    const base = initial ? { ...initial, ...size } : initialRect(size.width, size.height, viewport);
     return clampRect(base, viewport);
   });
   const [dragging, setDragging] = useState(false);
+  const [resizing, setResizing] = useState(false);
+
+  // 尺寸一变就记住（键盘调整也走这里）；存储不可用时 writeStoredSize 自己吞掉异常
+  useEffect(() => {
+    rectRef.current = rect;
+    if (sizeKey) writeStoredSize(sizeKey, { width: rect.width, height: rect.height });
+  }, [rect, sizeKey]);
 
   // 打开顺序登记 + 卸载时把焦点还给触发元素
   useEffect(() => {
@@ -82,12 +121,12 @@ export function FloatingWindow({
       event.stopPropagation();
       onClose();
     };
-    const onResize = () => setRect((current) => clampRect(current, { width: window.innerWidth, height: window.innerHeight }));
+    const onWindowResize = () => setRect((current) => clampRect(current, { width: window.innerWidth, height: window.innerHeight }));
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('resize', onResize);
+    window.addEventListener('resize', onWindowResize);
     return () => {
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', onWindowResize);
     };
   }, [onClose]);
 
@@ -115,6 +154,67 @@ export function FloatingWindow({
     setDragging(false);
   }, []);
 
+  // ── 右下角缩放（M12.1）───────────────────────────────────────────────
+  const onResizePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    resizeRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      width: rect.width,
+      height: rect.height,
+    };
+    setResizing(true);
+  }, [rect.height, rect.width]);
+
+  const onResizePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const resize = resizeRef.current;
+    if (resize === null || resize.pointerId !== event.pointerId) return;
+    const delta = { width: event.clientX - resize.startX, height: event.clientY - resize.startY };
+    // 用「按下时的尺寸 + 累计位移」算，绝不在已经变大的 rect 上再加 delta（会指数放大）
+    setRect((current) => resizeRect(
+      { ...current, width: resize.width, height: resize.height },
+      delta,
+      { width: window.innerWidth, height: window.innerHeight },
+      minSize,
+    ));
+  }, [minSize.height, minSize.width]);
+
+  const endResize = useCallback(() => {
+    resizeRef.current = null;
+    setResizing(false);
+  }, []);
+
+  const resetSize = useCallback(() => {
+    setRect((current) => clampRect(
+      { ...current, ...clampSize({ width, height }, { width: window.innerWidth, height: window.innerHeight }, minSize) },
+      { width: window.innerWidth, height: window.innerHeight },
+    ));
+  }, [height, minSize.height, minSize.width, width]);
+
+  const onResizeKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? FLOATING_RESIZE_STEP * 3 : FLOATING_RESIZE_STEP;
+    const delta = { width: 0, height: 0 };
+    if (event.key === 'ArrowRight') delta.width = step;
+    else if (event.key === 'ArrowLeft') delta.width = -step;
+    else if (event.key === 'ArrowDown') delta.height = step;
+    else if (event.key === 'ArrowUp') delta.height = -step;
+    else if (event.key === 'Home') {
+      event.preventDefault();
+      event.stopPropagation();
+      resetSize();
+      return;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    setRect((current) => resizeRect(current, delta, { width: window.innerWidth, height: window.innerHeight }, minSize));
+  }, [minSize.height, minSize.width, resetSize]);
+
   return createPortal(
     <div
       ref={panelRef}
@@ -124,8 +224,8 @@ export function FloatingWindow({
       data-floating-window={title}
       tabIndex={-1}
       className={[
-        'anim-pop-sm fixed flex flex-col overflow-hidden rounded-lg border-2 border-ink/85 bg-surface shadow-pop',
-        dragging ? 'select-none' : '',
+        'anim-pop-sm fixed flex flex-col overflow-hidden rounded-lg border-2 border-ink/85 bg-surface',
+        dragging || resizing ? 'select-none' : '',
       ].join(' ')}
       style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex }}
     >
@@ -164,7 +264,30 @@ export function FloatingWindow({
       </div>
       {headerExtra ? <div className="shrink-0 border-b border-line bg-surface px-3 py-1.5">{headerExtra}</div> : null}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
-      {footer ? <div className="shrink-0 border-t border-line bg-surface px-3 py-2">{footer}</div> : null}
+      {footer ? (
+        <div className={['shrink-0 border-t border-line bg-surface px-3 py-2', resizable ? 'pr-6' : ''].join(' ')}>{footer}</div>
+      ) : null}
+      {resizable ? (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整窗口大小"
+          title="拖动放大缩小（方向键也能调，双击恢复默认）"
+          tabIndex={0}
+          data-floating-resize
+          onPointerDown={onResizePointerDown}
+          onPointerMove={onResizePointerMove}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          onDoubleClick={resetSize}
+          onKeyDown={onResizeKeyDown}
+          className="absolute bottom-0 right-0 z-10 flex h-5 w-5 cursor-nwse-resize touch-none items-end justify-end rounded-br-[6px] p-1 text-muted transition-colors hover:bg-sunken hover:text-ink focus-visible:bg-sunken focus-visible:text-ink focus-visible:outline-none"
+        >
+          <svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+            <path d="M10 3.2 3.2 10M10 6.8 6.8 10" />
+          </svg>
+        </div>
+      ) : null}
     </div>,
     document.body,
   );

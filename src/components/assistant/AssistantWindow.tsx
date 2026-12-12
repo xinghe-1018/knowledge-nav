@@ -320,6 +320,7 @@ export function AssistantWindow() {
       initialRect={geometry.rect}
       width={geometry.width}
       height={geometry.height}
+      sizeKey="assistant"
       busy={busy}
       footer={footer}
     >

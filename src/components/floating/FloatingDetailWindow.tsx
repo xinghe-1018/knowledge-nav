@@ -247,6 +247,7 @@ export function FloatingDetailWindow({
       subtitle={spec.kind === 'term' ? (tab === 'brief' ? '术语 · 简介 · T7' : '术语 · 详解 · T8') : '知识点 · T6'}
       icon={spec.kind === 'term' ? 'bookmark' : 'network'}
       ariaLabel={spec.kind === 'term' ? '术语：' + title : title}
+      sizeKey="detail"
       zIndex={45 + (stackIndex % 3)}
       onClose={onClose}
       busy={busy}
