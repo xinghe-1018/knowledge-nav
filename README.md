@@ -2,39 +2,43 @@
 
 LLM 驱动的「关键词节点导航」学习助手——先诊断你的认知边界，再由你自主选关键词下钻/发散，形成可导出、可导入续学的个人知识谱系。**纯前端本地 Web 应用，无后端、无遥测，apiKey 只存本机。**
 
-**状态**：成品。M0–M5 引擎全部实现并接进 UI，验收修复完成。默认 `mockMode = true`，T1–T10 全流程用确定性假数据即可跑通（不烧 token）；接真模型只需在设置页关闭 mock 并填 baseUrl / apiKey / model。
+**当前版本 0.4.2**（状态：成品，M0–M12.1 已交付）。默认 `mockMode = true`，T1–T12 全流程用确定性假数据即可跑通（不烧 token）；接真模型只需在设置页关闭 mock 并填 Base URL / apiKey / Model。
 
 ## 界面预览
 
-> 截图为浏览器版（关闭 mock 模式、用真实模型生成的学习内容）。
+> 以下截图为 0.4.2 浏览器版，**开着默认 mock 模式**（内置示例题库与示例正文，不是真实模型输出），方便你复现同一套界面。
 
 **入口向导**：先选方向（可逐级细分），再自述印象或直接开始小测，最后落到认知边界报告。
 
 ![入口向导](https://raw.githubusercontent.com/xinghe-1018/knowledge-nav/main/docs/screenshots/entry.png)
 
-**知识点正文**：一句话定义、关键机制、常见误区，正文里的术语是胶囊，右侧是「下一词」候选——点哪个才生成哪个。
+**认知边界报告**：测量收敛出的掌握度、建议起点与错点分析；从这里「进入」或直接去知识树。
+
+![认知边界报告](https://raw.githubusercontent.com/xinghe-1018/knowledge-nav/main/docs/screenshots/report.png)
+
+**知识点正文**：定义 / 关键机制 / 常见误区 / 下一步四段收束，正文里的术语是胶囊，右侧是「下一词」候选——点哪个才生成哪个。
 
 ![知识点正文](https://raw.githubusercontent.com/xinghe-1018/knowledge-nav/main/docs/screenshots/node.png)
 
-**知识树**：根在上、层级往下生长；卡片越宽表示往下还有越多概念，圆点填充表示看过没，小格是难度。
+**知识树**：根在上、由大到小往下生长；卡片越宽表示往下还有越多概念，圆点填充表示看过没，小格是难度。可切「层级先后 / 由易到难」两种排序。
 
 ![知识树](https://raw.githubusercontent.com/xinghe-1018/knowledge-nav/main/docs/screenshots/tree.png)
 
-**术语库**：跨知识点自动收集的术语，按难度排序，点开是简介弹窗，可再看详细页。
+**随身问答助手**（Alt+Q）：不离开当前页就能带着这一页的上下文追问；窗口可拖动、可缩放。
 
-![术语库](https://raw.githubusercontent.com/xinghe-1018/knowledge-nav/main/docs/screenshots/terms.png)
+![随身问答助手](https://raw.githubusercontent.com/xinghe-1018/knowledge-nav/main/docs/screenshots/assistant.png)
 
 ## 文档
-- [DESIGN.md](DESIGN.md) — 设计系统（暖纸底 / 墨黑 / 语义多色，胶囊化胶囊组件与动效口径）
+- [DESIGN.md](DESIGN.md) — 设计系统（暖纸底 / 墨黑 / 语义多色，胶囊组件与动效口径）
 
 > 内部施工文档（项目书、Agent 施工守则、进度流水、需求源对话）不随本仓库公开。
 
-## 从 npm 安装（免下载）
+## 从 npm 安装
 
-已经发布到 npm，不需要克隆仓库、也不用装依赖：
+npm 上已有 `knowledge-nav` 包，但**版本落后于本仓库**：npm latest 是 0.3.2，仓库代码是 0.4.2（0.4.x 因为 npm 账号的 2FA 策略暂时没能上传）。想要最新功能，请用下面的桌面安装包或源码运行。
 
 ```bash
-npx knowledge-nav          # 直接跑，不装到全局
+npx knowledge-nav          # 直接跑 npm 上的 0.3.2，不装到全局
 # 或
 npm i -g knowledge-nav     # 全局安装后，随时敲 knowledge-nav
 ```
@@ -50,9 +54,9 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-- 默认 mock 模式：无需 apiKey，入口→细分方向→自述/小测→边界报告→关键词节点→候选下钻/刷新→术语弹窗/详细→知识树→导出/导入 全链路可走。
-- 真模型：设置页关闭 mockMode，填 Base URL（默认 `https://api.deepseek.com`）/ API Key / Model（默认 `deepseek-chat`）。网关走 Vercel AI SDK：默认 `@ai-sdk/deepseek`，自定义端点走 `@ai-sdk/openai-compatible`（OUTLINE §7.1 / §16.1）。
-- 数据持久化在本机 IndexedDB（Dexie）：工作副本自动保存（2s debounce + 页面隐藏时 flush），刷新/重开不丢；导出为规范化 JSON（含 SHA-256 校验，**绝不含 apiKey**），可导入续学。
+- 默认 mock 模式：无需 apiKey，入口→细分方向→自述/小测→边界报告→关键词节点→候选下钻/刷新→术语弹窗/详细→知识树→书签/错题本→导出/导入 全链路可走。
+- 真模型：设置页关闭 mockMode，填 Base URL（默认 `https://api.deepseek.com`）/ API Key / Model（默认 `deepseek-chat`）。网关走 Vercel AI SDK：默认 `@ai-sdk/deepseek`，自定义端点走 `@ai-sdk/openai-compatible`（OUTLINE §7.1 / §16.1）。内置 9 个厂商预设（DeepSeek / OpenAI / 通义千问 Token Plan / 硅基流动 / 智谱 / Moonshot 等），可拉取模型列表再选。
+- 数据持久化在本机 IndexedDB（Dexie）：工作副本自动保存（2s debounce + 页面隐藏时 flush），刷新/重开不丢；导出为规范化 JSON（含 SHA-256 校验，**只含学习数据、绝不含 apiKey**），可导入续学。
 
 ### 双击启动（Windows，不用开终端）
 
@@ -67,7 +71,8 @@ npm run dev        # http://localhost:5173
 
 不想开浏览器？用打包好的桌面版：
 
-- 安装包下载：[Releases](https://github.com/xinghe-1018/knowledge-nav/releases/latest) 里的 `knowledge-nav-0.3.0-win-x64-setup.exe`（约 116 MB）。
+- 安装包见 [Releases](https://github.com/xinghe-1018/knowledge-nav/releases)（文件名 `knowledge-nav-<版本>-win-x64-setup.exe`，约 120 MB）。
+  **注意**：Releases 上的安装包可能落后于仓库代码（当前仓库 0.4.2，Releases 里最新的是 0.3.0）。要最新版就在本地 `npm run dist:win` 自己出包（产物落 `release/`）。
 - 双击安装（默认装到 `%LOCALAPPDATA%\Programs\知识导航`，桌面与开始菜单生成「知识导航」快捷方式）。运行后是一个独立窗口，内置本地服务（固定 `127.0.0.1:4173`），**关窗口即退出**。
 - **数据独立**：桌面版用自己的一套浏览器配置（独立 IndexedDB），你之前用浏览器版学的东西不会自动出现；要带过去，用「设置 → 导出」存一份，再到桌面版「导入」，反过来也一样。别同时开浏览器版和桌面版。
 - 安装包未做代码签名：首次运行 Windows SmartScreen 会拦一下，点「更多信息 → 仍要运行」。
@@ -85,42 +90,60 @@ npm run dev        # http://localhost:5173
 | `npm run build` | `tsc --noEmit` + 生产构建（路由级代码分割 + 按包 manualChunks） |
 | `npm run typecheck` | 只做 TypeScript 检查（根 `tsconfig.json`） |
 | `npm run preview` | 预览生产构建 |
-| `npm run test` | vitest 单测（528 例 / 50 文件） |
+| `npm run test` | vitest 单测（825 例 / 65 文件） |
 | `npm run test:watch` | vitest watch |
-| `npm run test:e2e` | Playwright e2e（46 例；先 `npx playwright install chromium`，或用系统 Edge） |
+| `npm run test:e2e` | Playwright e2e（69 例；先 `npx playwright install chromium`，或用系统 Edge） |
 
 ## 核心交互（对应硬约束）
 - **双入口**（H1）：自述印象 → 模型抽取 → 小测量确认边界；或直接选方向 → 小测量。两条路都以第一步所选最深方向为基准。
-- **方向逐级细分**（§6.7）：T1 方向分解，depth 上限默认 3（设置 1–4），到叶子停止；禁止「父 label + 后缀」拼造子方向。
-- **自适应小测量**（§6.1）：对升错降/转真实前置，收敛知识边界而非打分；Elo 在线校准（M1），BKT 可切换（M5）。
-- **候选只是预节点**（H4）：模型给候选关键词，点击才懒生成内容；同缓存键命中不重烧 token。
-- **刷新 = 整批全换**（H5）：方向与粒度都换，可见批与历史批恒 disjoint（本地过滤兜底）。
+- **方向逐级细分**（§6.7）：T1 方向分解，depth 上限默认 3（设置 1–4），到叶子停止；禁止「父 label + 后缀」拼造子方向。每个方向点开先出详细说明（T11），确认后再进入下一步。
+- **自适应小测量**（§6.1）：对升错降/转真实前置，收敛知识边界而非打分；Elo 在线校准（M1），BKT 可切换（M5）。8 题上限、≥3 题可提前交卷。
+- **候选只是预节点**（H4）：模型给候选关键词，点击才懒生成内容；同缓存键命中不重烧 token。正文里更细的关键词（`[[kw:]]`）与专业术语（`[[term:]]` + 自动识别缩写）都可点开，前者压栈下钻，后者先出简介弹窗。
+- **刷新 = 整批全换**（H5）：方向与粒度都换，可见批与历史批恒 disjoint（本地过滤兜底）；新批与上批交集 ≥3 自动重试。
+- **别名去重**：点击候选先走确定性归一（canonicalKey / label / aliases），判决缓存，再兜底 T9 判重；合并后把新叫法追加进 `aliases`，不硬编码领域词表。
 - **回退只退视图**（H6）：viewStore 压栈/回退永不修改认知状态与学习记录。
-- **术语简介弹窗不压栈**（H8），「详细」页压栈（H9）；正文内更细关键词点击下钻压栈（H10）。
+- **术语简介弹窗不压栈**（H8），「详细」页压栈（H9）；右键知识点/术语可开**悬浮详细窗**（同样不压栈，最多 3 个，可拖可缩放且记尺寸）。
+- **难度维度**：每个知识点带 1–5 难度（入门/基础/进阶/深入/挑战），来源按「模型标注 → 按树深估算 → 术语取最难提及者」降级；知识树能按「层级先后 / 由易到难」排序。
+- **随身问答助手**（T12）：Alt+Q 开合，带着当前页上下文追问，可看它引用了哪些页面内容。
 - **谱系 = 插件内工作副本**实时更新；用户确认 → 导出本地 JSON（数据层）；导入先问覆盖/合并，合并冲突逐项确认（H13）。
 - **正确率分级**（§8）：v1 来源标注 + 置信度 + 高风险 disputed 提示 + 用户纠错；T10 自检；v2 规划 RAG。
+- **纯本地**：无后端、无遥测；导出文件不含 apiKey；`/llm-proxy` 只是本机同源代理（部分厂商端点不带 CORS 时兜底）。
+
+## 快捷键
+| 按键 | 作用 |
+|---|---|
+| `Alt+Q` | 开关随身问答助手（球 ↔ 窗） |
+| `Alt+B` | 打开书签页 |
+| `S` | 收藏当前知识点（节点页） |
+| `R` | 刷新候选（节点页） |
+| `Shift+1…5` | 收藏第 1–5 个候选关键词到书签 |
+| `Esc` | 关闭谱系抽屉 / 纠错 / 悬浮窗 |
+| `方向键`（焦点在悬浮窗右下角手柄上） | 缩放悬浮窗；`Shift+方向键` 步长 ×3 |
+| `Home` / 双击手柄 | 悬浮窗恢复默认尺寸 |
 
 ## 代码结构
-- `src/types/` — OUTLINE §5 全量数据模型：zod schema 为唯一来源，类型 `z.infer` 派生；`factories.ts` 新建默认值与导出用设置（显式挑字段，杜绝 apiKey 泄漏）。
-- `src/lib/` — `canonicalKey` 概念键归一化（§6.6，符号词化保证 C++/C#/C 不并键）、id 生成、全局常量、`appNav` 路由映射。
-- `src/stores/` — `settingsStore`（§3.2 默认参数，update 过 zod）、`viewStore`（视图栈上限 50，永不碰认知状态）、`cognitionStore`（节点/边/谱系状态/批次/测量记录/合并）。
+- `src/types/` — 全量数据模型：zod schema 为唯一来源，类型 `z.infer` 派生；`factories.ts` 新建默认值与导出用设置（显式挑字段，杜绝 apiKey 泄漏）。
+- `src/lib/` — `canonicalKey` 概念键归一化（§6.6，符号词化保证 C++/C#/C 不并键）、id 生成、全局常量、`appNav` 路由映射、厂商预设。
+- `src/stores/` — `settingsStore`（§3.2 默认参数，update 过 zod）、`viewStore`（视图栈上限 50，永不碰认知状态）、`cognitionStore`（节点/边/谱系状态/批次/测量记录/合并）、`assistantStore`、`bookmarkStore`。
 - `src/services/` — 业务引擎：
-  - `llm/`：`contracts.ts`（T1–T10 输入/输出 zod + 跨字段契约）、`gateway.ts`（输入校验→缓存→AI SDK generateObject/streamObject→输出校验→修复重试 ≤2→降级；网络退避；超时/取消分类；bypassCache）、`providers/`（aiSdk / mock）、`mock/fixtures.ts`（确定性假数据，真实相关概念表）、`cache.ts`（Memory + Persistent 写穿 Dexie）、`cost.ts`、`prompts/`。
-  - 测量：`elo.ts` / `bkt.ts` / `quizEngine.ts` / `selfReport.ts` / `measurement.ts`。
-  - 导航：`markup.ts`（`[[term:key|文本]]`/`[[kw:key|文本]]` 无损切段）、`candidateEngine.ts` / `candidateSelection.ts` / `nodeContent.ts` / `termLookup.ts` / `contentGuard.ts` / `dedupe.ts` / `viewNavigator.ts`。
-  - 谱系/树：`genealogy.ts` / `knowledgeTree.ts` / `treeLayout.ts`（elkjs mrtree + 纯 TS tidy 降级）。
-  - 持久化：`persistence/db.ts`（Dexie 11 表，含 llmCache）、`autoSave.ts`、`exportImport.ts`、`mergeEngine.ts`（planMerge 冲突裁决 + 覆盖前备份 3 份 + listBackups/restoreFromBackup）。
-  - 装配/打磨：`backend.ts`（`initializeBackend()` 一次装配：恢复→自动保存→缓存 hydrate→离线监听）、`budget.ts` / `offline.ts`。
-- `src/pages/` — 7 功能页（Entry / Onboarding / Quiz / Node / Term / Tree / Settings）+ NotFound，全部 `React.lazy` 路由级分割。
-- `src/components/` — 通用组件库（Button/Card/Chip/Badge/Field/Skeleton/三态 StateViews/MasteryDot/PageHeader/MarkdownView/Icon/TermPopover/GenealogyDrawer 等）+ AppLayout。
+  - `llm/`：`contracts.ts`（T1–T12 输入/输出 zod + 跨字段契约）、`gateway.ts`（输入校验→缓存→AI SDK generateObject/streamObject→输出校验→修复重试 ≤2→降级；网络退避；超时/取消分类；bypassCache）、`providers/`（aiSdk / mock）、`mock/fixtures.ts`（确定性假数据）、`cache.ts`（Memory + Persistent 写穿 Dexie）、`cost.ts`、`prompts/`。
+  - 测量：`elo.ts` / `bkt.ts` / `quizEngine.ts` / `quizPortrait.ts` / `selfReport.ts` / `measurement.ts`。
+  - 导航：`markup.ts`（`[[term:key|文本]]`/`[[kw:key|文本]]` 无损切段）、`autoTerms.ts`（未打标记的缩写也能点）、`candidateEngine.ts` / `candidateSelection.ts` / `nodeContent.ts` / `termLookup.ts` / `contentGuard.ts` / `dedupe.ts` / `hierarchy.ts`（父子边唯一入口）/ `keywordNav.ts` / `viewNavigator.ts`。
+  - 谱系/树：`genealogy.ts` / `knowledgeTree.ts` / `treeLayout.ts`（elkjs mrtree + 纯 TS tidy 降级）/ `treeFlow.ts` / `treeHoverHighlight.ts` / `retrieval/` + `src/workers/retrieval.worker.ts`（树布局/术语索引/搜索/相似度下沉 Worker）。
+  - 随身问答：`assistant/`（上下文裁剪、对话存储、T12 调用）。
+  - 持久化：`persistence/db.ts`（Dexie 多表，含 llmCache）、`autoSave.ts`、`exportImport.ts`、`mergeEngine.ts`（planMerge 冲突裁决 + 覆盖前备份 3 份 + listBackups/restoreFromBackup）。
+  - 其他：`difficulty.ts` / `bookmarks.ts` / `termIndex.ts` / `update/` + `updateCheck.ts`（检查更新）/ `backend.ts`（`initializeBackend()` 一次装配）/ `budget.ts` / `offline.ts`。
+- `src/pages/` — 10 个功能页（Entry / Onboarding / Quiz / Node / Term / Tree / Terms / Bookmarks / Mistakes / Settings）+ NotFound，全部 `React.lazy` 路由级分割；顶栏 6 项：入口 / 知识树 / 书签 / 术语库 / 错题本 / 设置。
+- `src/components/` — 通用组件库（Button/Card/Chip/Badge/Field/Skeleton/三态 StateViews/MasteryDot/PageHeader/MarkdownView/Icon/TermPopover/GenealogyDrawer 等）+ 悬浮体系 `floating/`（FloatingWindow 可拖可缩放 / FloatingDetailWindow / ContextMenu / geometry）+ `assistant/` + `settings/`（5 个 tab 子组件）+ AppLayout。
+- 设置页按 5 个 tab 组织：模型 / 学习 / 数据 / 成本 / 关于（关于里能看版本并检查更新：Web 版查 npm，桌面版查 GitHub Release 且要求有安装包资产）。
 - 已采纳组件（§16）：elkjs / fuse.js / fastest-levenshtein / react-markdown + remark-gfm / @xyflow/react / Dexie / zod / Vercel AI SDK。
 
-## 验收（实测）
-- `tsc --noEmit`：0 错。
-- `vitest`：**528 例 / 50 文件全绿**（算法单测 + 契约 + 持久化 + 合并冲突 + 500 节点性能压测 + 回归）。
-- `vite build`：通过；主 chunk ~27kB，elk/flow 仅 /tree 加载，ai/react/vendor/dexie 按包分割。
-- `Playwright e2e`：**46 例全绿**（双入口/细分/测量/候选下钻/刷新交集/回退/术语弹窗与详细/中文 kw 下钻/知识树合并/暗色主题/导入冲突等）。
-- 前端目检：纸白+墨黑+蓝，暗色 `data-theme` 生效，空/错/加载三态齐全，全键盘可达 + skip-link。
+## 验收（实测，0.4.2）
+- `tsc --noEmit`：0 错（201 个文件）。
+- `vitest`：**825 例 / 65 文件全绿**（算法单测 + 契约 + 持久化 + 合并冲突 + 别名去重 + 浮窗几何 + 500 节点性能压测 + 回归）。
+- `vite build`：通过，43 个 chunk（js 合计 4.69 MB，路由与 elk/flow/ai/vendor/dexie 按包分割）。
+- `Playwright e2e`：**69 例全绿**（双入口/细分/测量/候选下钻/刷新交集/回退/术语弹窗与详细/中文 kw 下钻/知识树层级与密度/难度排序/暗色主题/导入冲突/悬浮窗缩放/助手窗/书签与快捷键等）。
+- 前端目检：纸白+墨黑+语义多色，暗色 `data-theme` 生效，空/错/加载三态齐全，全键盘可达 + skip-link。
 
 ## 里程碑进度
 - [x] M0 脚手架 + 全类型 + mock LLM
@@ -129,13 +152,23 @@ npm run dev        # http://localhost:5173
 - [x] M3 知识树（elkjs）+ 谱系
 - [x] M4 持久化 + 导入导出（合并冲突逐项确认 + 备份恢复）
 - [x] M5 正确率打磨（BKT 可切换 + 预算 + 离线降级）
-- [x] 成品化：引擎全接进 UI + 验收修复（H13 冲突屏 / §6.6 手动合并 / H8·H10 标记覆盖 / 性能分割 / 审计 MAJOR×9 + MINOR 多数）
+- [x] M6 界面游戏化（营地画风 / 胶囊与多色 / 手账动效 / 游戏向导语气）
+- [x] M7 未生成节点先简介、术语先简介再详解、别名去重
+- [x] M8 右键悬浮详细窗、设置拆 5 个 tab、检查更新
+- [x] M9 随身问答助手（T12，Alt+Q）
+- [x] M10 悬停高亮、暗色白边、导出只含学习数据、入口「换一批」
+- [x] M11 检索后端下沉 Web Worker、悬停命令式 DOM、视口裁剪
+- [x] M12 胶囊实心、顶栏减负、术语悬浮窗、书签键 S + Alt+B、版本与检查更新
+- [x] M12.1 两个悬浮窗可拖拽缩放（方向键可调、尺寸记忆）+ 去掉下缘硬投影
 
 ## 已知边界
-- 真 DeepSeek 冒烟需用户自己的 apiKey（本仓库不含密钥，验收全程 mock）。
-- elkjs 打包体积较大（~1.4MB，仅知识树页加载）；后续可换更轻布局或 wasm。
-- 500 节点性能压测已做：buildKnowledgeTree + fallback 布局实测 ~5.5ms（`tests/unit/perf.test.ts`，宽松上界 2s 防数量级回归）；浏览器端 ReactFlow 500 节点渲染帧率未单独压测。
+- **npm 上的包落后一版**（latest 0.3.2 vs 仓库 0.4.2）：账号开了 2FA，0.4.x 暂时发不上去；要最新就装桌面版或跑源码。
+- **Releases 里的安装包也可能落后**（当前最新 release 是 0.3.0）：安装包要 GitHub token 手动上传，需要最新版就本地 `npm run dist:win`。
+- 真 DeepSeek / 千问冒烟需用户自己的 apiKey（本仓库不含密钥，验收全程 mock）。
+- elkjs 打包体积较大（~1.4 MB，仅知识树页加载）；后续可换更轻布局或 wasm。
+- 500 节点性能压测已做：buildKnowledgeTree + fallback 布局实测 ~5.5 ms（`tests/unit/perf.test.ts`，宽松上界 2 s 防数量级回归）；浏览器端 ReactFlow 500 节点渲染帧率未单独压测。
 - v2 组件（ts-fsrs / transformers.js / orama / pdf.js）为后续规划。
+- 部分厂商端点不带 CORS，浏览器直连会被拦：`npm run serve` / 桌面版内置 `/llm-proxy` 同源代理兜底；纯静态托管时这类厂商不可用。
 
 ## 许可
 MIT，见 [LICENSE](LICENSE)。
