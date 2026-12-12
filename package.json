@@ -12,7 +12,6 @@
     "launcher/icon.ico",
     "electron/",
     "README.md",
-    "docs/screenshots/",
     "LICENSE"
   ],
   "engines": {
