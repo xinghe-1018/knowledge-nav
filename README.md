@@ -71,8 +71,7 @@ npm run dev        # http://localhost:5173
 
 不想开浏览器？用打包好的桌面版：
 
-- 安装包见 [Releases](https://github.com/xinghe-1018/knowledge-nav/releases)（文件名 `knowledge-nav-<版本>-win-x64-setup.exe`，约 120 MB）。
-  **注意**：Releases 上的安装包可能落后于仓库代码（当前仓库 0.4.2，Releases 里最新的是 0.3.0）。要最新版就在本地 `npm run dist:win` 自己出包（产物落 `release/`）。
+- 安装包：[Releases / v0.4.2](https://github.com/xinghe-1018/knowledge-nav/releases/latest) 里的 `knowledge-nav-0.4.2-win-x64-setup.exe`（约 120 MB）。
 - 双击安装（默认装到 `%LOCALAPPDATA%\Programs\知识导航`，桌面与开始菜单生成「知识导航」快捷方式）。运行后是一个独立窗口，内置本地服务（固定 `127.0.0.1:4173`），**关窗口即退出**。
 - **数据独立**：桌面版用自己的一套浏览器配置（独立 IndexedDB），你之前用浏览器版学的东西不会自动出现；要带过去，用「设置 → 导出」存一份，再到桌面版「导入」，反过来也一样。别同时开浏览器版和桌面版。
 - 安装包未做代码签名：首次运行 Windows SmartScreen 会拦一下，点「更多信息 → 仍要运行」。
@@ -163,7 +162,7 @@ npm run dev        # http://localhost:5173
 
 ## 已知边界
 - **npm 上的包落后一版**（latest 0.3.2 vs 仓库 0.4.2）：账号开了 2FA，0.4.x 暂时发不上去；要最新就装桌面版或跑源码。
-- **Releases 里的安装包也可能落后**（当前最新 release 是 0.3.0）：安装包要 GitHub token 手动上传，需要最新版就本地 `npm run dist:win`。
+- **安装包发布靠手动**：每次发版要自己 `npm run dist:win` 再把 exe 传到 Releases（本仓库没有 CI 自动打包）。
 - 真 DeepSeek / 千问冒烟需用户自己的 apiKey（本仓库不含密钥，验收全程 mock）。
 - elkjs 打包体积较大（~1.4 MB，仅知识树页加载）；后续可换更轻布局或 wasm。
 - 500 节点性能压测已做：buildKnowledgeTree + fallback 布局实测 ~5.5 ms（`tests/unit/perf.test.ts`，宽松上界 2 s 防数量级回归）；浏览器端 ReactFlow 500 节点渲染帧率未单独压测。
