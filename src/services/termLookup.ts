@@ -1,9 +1,9 @@
 /**
- * 术语简介（T7）与术语详细（T8）（OUTLINE §7.2 / §9.4 TermPopover / §9.5，M2）。
+ * 术语简介（T7）与术语详细（T8）（OUTLINE §7.2 / §9.4 术语悬浮窗 / §9.5，M2；m11613 起简介与详解都在悬浮窗里）。
  *
  * 缓存完全交给网关（§7.1：T7/T8 都是 cacheable，键含 termKey + context 指纹，见 gateway 的
  * contentKeyOf）：同 termKey 第二次调用命中网关缓存、不再烧 token，所以本层不另建持久缓存，
- * 只保留一份「内存最近一次简介」让 popover 秒开（peekTermBrief）。
+ * 只保留一份「内存最近一次简介」让术语悬浮窗秒开（peekTermBrief）。
  *
  * 铁律 3/4：输出一律由网关过 zod 校验；本层只做装配 —— sources 补 verified:false（§5 / §8），
  * 不臆造 T8 契约里没有的字段（比如 disputed）。
@@ -25,7 +25,7 @@ export interface TermQueryInput {
   context: string;
 }
 
-/** termKey → 最近一次简介（进程内内存，popover 秒开用；导入/重置时可用 clearTermBriefMemory 清空）。 */
+/** termKey → 最近一次简介（进程内内存，术语悬浮窗秒开用；导入/重置时可用 clearTermBriefMemory 清空）。 */
 const briefMemory = new Map<string, string>();
 
 /**

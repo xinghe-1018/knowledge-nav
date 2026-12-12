@@ -12,6 +12,8 @@ export interface FloatingWindowProps {
   title: string;
   /** 标题下一行小字（来源说明，如「术语详细 · T8」）。别写介绍性长文案。 */
   subtitle?: string;
+  /** 无障碍名（缺省用 title）：术语窗用「术语：X」，让读屏与 e2e 能区分标题与正文。 */
+  ariaLabel?: string;
   icon?: IconName;
   onClose: () => void;
   onMinimize?: () => void;
@@ -20,6 +22,8 @@ export interface FloatingWindowProps {
   height?: number;
   zIndex?: number;
   footer?: ReactNode;
+  /** 标题栏与正文之间的附加条（术语窗的「简介 / 详解」tab 放这里，不随正文滚走）。 */
+  headerExtra?: ReactNode;
   busy?: boolean;
   children: ReactNode;
 }
@@ -30,6 +34,7 @@ const openOrder: symbol[] = [];
 export function FloatingWindow({
   title,
   subtitle,
+  ariaLabel,
   icon = 'layers',
   onClose,
   onMinimize,
@@ -38,6 +43,7 @@ export function FloatingWindow({
   height = 520,
   zIndex = 45,
   footer,
+  headerExtra,
   busy = false,
   children,
 }: FloatingWindowProps) {
@@ -114,7 +120,7 @@ export function FloatingWindow({
       ref={panelRef}
       role="dialog"
       aria-modal="false"
-      aria-label={title}
+      aria-label={ariaLabel ?? title}
       data-floating-window={title}
       tabIndex={-1}
       className={[
@@ -150,11 +156,13 @@ export function FloatingWindow({
           type="button"
           onClick={onClose}
           aria-label={'关闭' + title}
+          title="收起窗口，内容还在（Esc 也能关）"
           className="rounded p-1 text-muted transition-colors hover:bg-surface hover:text-ink"
         >
           <Icon name="x" size={15} />
         </button>
       </div>
+      {headerExtra ? <div className="shrink-0 border-b border-line bg-surface px-3 py-1.5">{headerExtra}</div> : null}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
       {footer ? <div className="shrink-0 border-t border-line bg-surface px-3 py-2">{footer}</div> : null}
     </div>,

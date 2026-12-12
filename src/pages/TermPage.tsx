@@ -7,7 +7,6 @@ import { Chip } from '@/components/ui/Chip';
 import { Badge } from '@/components/ui/Badge';
 import { Icon } from '@/components/ui/Icon';
 import { MarkdownView } from '@/components/ui/MarkdownView';
-import { TermPopover } from '@/components/TermPopover';
 import { ContextMenu } from '@/components/floating/ContextMenu';
 import { FloatingDetailWindow, type FloatingDetailSpec } from '@/components/floating/FloatingDetailWindow';
 import { capWindows } from '@/components/floating/geometry';
@@ -68,10 +67,9 @@ export function TermPage() {
   const [retryTick, setRetryTick] = useState(0);
 
   /**
-   * M7.2：术语页里点术语只开简介弹窗（H8，不压栈）；
-   * 由用户点「详细」才 openTermDetail + navigate（H9，压栈）。
+   * M7.2 + m11613 图三：术语页里点术语开悬浮窗的「简介」tab（H8，不压栈、非模态）；
+   * 由用户点「在新页打开」才 openTermDetail + navigate（H9，压栈）。
    */
-  const [popoverKey, setPopoverKey] = useState<string | null>(null);
   /** 右键术语胶囊（M8.1）：悬浮简介 / 悬浮详细。 */
   const [termMenu, setTermMenu] = useState<{ x: number; y: number; termKey: string } | null>(null);
   /** 悬浮详细窗（M8.1）：最多 3 个，不压栈。 */
@@ -140,12 +138,21 @@ export function TermPage() {
     return sourceNodeId;
   }, [nodes, termKey, displayLabel, sourceNodeId]);
 
-  /** M7.2：点术语 = 先看简介（不压栈）；与 NodePage 的 onTermClick 同口径。 */
+  /** 打开术语悬浮窗指定 tab 的通用入口（同一术语只留一个窗，最多 3 个）。 */
+  const openTermWindow = (key: string, tab: 'brief' | 'detail') => {
+    const itemKey = 'term:' + key;
+    setDetails((list) => capWindows([
+      ...list.filter((entry) => entry.key !== itemKey),
+      { key: itemKey, spec: { kind: 'term', termKey: key, label: key, context, tab } },
+    ]));
+  };
+
+  /** M7.2：点术语 = 先看简介（悬浮窗 brief tab，不压栈）；与 NodePage 的 onTermClick 同口径。 */
   const showTermBrief = (key: string) => {
     if (sourceNodeId !== undefined && nodes[sourceNodeId] !== undefined) {
       useCognitionStore.getState().recordTermOpen(sourceNodeId, key);
     }
-    setPopoverKey(key);
+    openTermWindow(key, 'brief');
   };
 
   /** M7.1③：术语正文里的 [[kw]] 胶囊——建点/复用（identity）+ 连父边 + 压栈，然后进节点页。 */
@@ -301,16 +308,12 @@ export function TermPage() {
           y={termMenu.y}
           onClose={() => setTermMenu(null)}
           items={[
-            { id: 'brief', label: '悬浮简介', icon: 'book', onSelect: () => setPopoverKey(termMenu.termKey) },
+            { id: 'brief', label: '悬浮简介', icon: 'book', onSelect: () => showTermBrief(termMenu.termKey) },
             {
               id: 'detail',
               label: '悬浮详细',
               icon: 'layers',
-              onSelect: () => {
-                const key = termMenu.termKey;
-                const itemKey = 'term:' + key;
-                setDetails((list) => capWindows([...list.filter((entry) => entry.key !== itemKey), { key: itemKey, spec: { kind: 'term', termKey: key, label: key, context } }]));
-              },
+              onSelect: () => openTermWindow(termMenu.termKey, 'detail'),
             },
           ]}
         />
@@ -330,22 +333,10 @@ export function TermPage() {
               navigate('/node/' + encodeURIComponent(spec.nodeId));
             }
           }}
-          onOpenTerm={(key, ctx) => setDetails((list) => capWindows([...list.filter((entry) => entry.key !== 'term:' + key), { key: 'term:' + key, spec: { kind: 'term', termKey: key, label: key, context: ctx } }]))}
+          onOpenTerm={(key, ctx) => setDetails((list) => capWindows([...list.filter((entry) => entry.key !== 'term:' + key), { key: 'term:' + key, spec: { kind: 'term', termKey: key, label: key, context: ctx, tab: 'brief' } }]))}
           onOpenConcept={(_canonicalKey, label) => { void resolveConceptNodeWithAliases({ label, granularity: 2 }).then((result) => setDetails((list) => capWindows([...list.filter((entry) => entry.key !== 'node:' + result.nodeId), { key: 'node:' + result.nodeId, spec: { kind: 'concept', nodeId: result.nodeId, label } }]))); }}
         />
       ))}
-      {/* H8：术语简介弹窗不压栈；「详细」才 openTermDetail + 导航（H9）。 */}
-      {popoverKey === null ? null : (
-        <TermPopover
-          termKey={popoverKey}
-          context={context}
-          onClose={() => setPopoverKey(null)}
-          onOpenDetail={(nextKey) => {
-            openTermDetail(nextKey, nextKey, sourceNodeId);
-            navigate('/term/' + encodeURIComponent(nextKey) + (sourceNodeId === undefined ? '' : '?node=' + encodeURIComponent(sourceNodeId)));
-          }}
-        />
-      )}
     </div>
   );
 }

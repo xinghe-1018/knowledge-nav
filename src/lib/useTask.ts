@@ -5,7 +5,7 @@ import type { TaskContracts } from '@/services/llm/contracts';
 
 /**
  * 页面预览数据 hook：走 llmGateway（mockMode 下即确定性 fixtures），
- * 统一 loading / error / reload 三态，并让 CostMeter 记到会话 token。
+ * 统一 loading / error / reload 三态，并让成本账本记到会话 token（明细在设置 → 成本）。
  * 这是「取展示数据」，不是测量/候选/导航业务引擎（那些属 M1–M3）。
  */
 export function useTask<K extends LlmTaskId>(task: K, input: TaskContracts[K]['input'], key: string) {

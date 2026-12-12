@@ -6,7 +6,6 @@ import { pendingCount, useBookmarkStore } from '@/stores/bookmarkStore';
 import { Icon, type IconName } from '@/components/ui/Icon';
 import { Badge } from '@/components/ui/Badge';
 import { LoadingState } from '@/components/ui/StateViews';
-import { CostMeter } from '@/components/CostMeter';
 import { PlayerBadge } from '@/components/PlayerBadge';
 import { initializeBackend, type BackendHandle } from '@/services/backend';
 import { isOffline, subscribeOffline } from '@/services/offline';
@@ -38,7 +37,8 @@ function Wordmark() {
 }
 
 /**
- * 全局布局：启动装配 + 导航 + CostMeter + mock 徽章 + 离线提示。
+ * 全局布局：启动装配 + 导航 + mock/真模型徽章 + 离线提示。
+ * 顶栏不放 token/缓存消耗（m11613 图二：太拥挤）——累计消耗与命中率只在设置 → 成本卡。
  * 页脚（「纯前端 · 无后端…」与版本号）已按用户 m07543 删除：底部不再挂小字。
  *
  * 启动只做一次 initializeBackend()（M4）：恢复工作副本 → 开自动保存（write-through）→ 监听网络；
@@ -66,18 +66,28 @@ export function AppLayout() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  // 随身问答助手（M9）：Alt+Q 开关问答窗。输入框里也允许（组合键不抢单字母快捷键，§5.3）。
+  // 全局组合键（§5.3）：Alt+Q 开关随身问答（输入框里也允许，组合键不抢单字母快捷键）；
+  // Alt+B 打开书签页（m11613：书签可能很多，要一个随时能回去的键）。
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.key.toLowerCase() !== 'q') return;
+      const key = event.key.toLowerCase();
+      if (key === 'q') {
+        event.preventDefault();
+        const assistant = useAssistantStore.getState();
+        assistant.setOpen(!assistant.open);
+        return;
+      }
+      if (key !== 'b') return;
+      // 编辑中不抢（输入法/输入框里 Alt+B 有自己的含义）；其余位置拦掉浏览器自带的「书签」菜单
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
       event.preventDefault();
-      const assistant = useAssistantStore.getState();
-      assistant.setOpen(!assistant.open);
+      navigate('/bookmarks');
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [navigate]);
 
   // 随身问答（M9）：把真实 T12 调用挂到 store 上；卸载时恢复内置 mock 回答器。
   useEffect(() => {
@@ -161,7 +171,6 @@ export function AppLayout() {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-3">
-            <CostMeter />
             <NavLink
               to="/settings"
               title="模型与成本设置"

@@ -4,14 +4,14 @@
  * 口径（§2 / §11）：每会话 token **软预算 200K**，超预算只提示、不硬断请求——
  * 所以这里只算「用掉多少 / 还剩多少 / 到没到提示线」，绝不提供「拦截」语义。
  * 记账本体在 llm/cost.ts（CostLedger），本文件只做派生的预算视图与按任务分布，
- * 供顶栏 CostMeter 与设置页复用。
+ * 供设置页成本卡与预算提示复用（顶栏不再显示，m11613）。
  */
 import type { Settings } from '@/types';
 import { getSettings } from '@/stores/settingsStore';
 import { costLedger, type CostEntry, type CostLedger, type CostTotals } from '@/services/llm/cost';
 import type { LlmTaskId } from '@/services/llm/tasks';
 
-/** 到预算的 80% 变橙提示（§9.7 CostMeter）；100% 为「已超预算」但仍可用。 */
+/** 到预算的 80% 变橙提示（§9.7 成本卡）；100% 为「已超预算」但仍可用。 */
 export const TOKEN_BUDGET_WARN_RATIO = 0.8;
 
 export type BudgetLevel = 'ok' | 'warning' | 'over';

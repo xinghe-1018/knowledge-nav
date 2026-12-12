@@ -4,7 +4,7 @@ import { Icon } from '../ui/Icon';
 import { MarkdownView } from '../ui/MarkdownView';
 import { Skeleton } from '../ui/Skeleton';
 import { FloatingWindow } from './FloatingWindow';
-import { loadTermDetail } from '@/services/termLookup';
+import { loadTermBrief, loadTermDetail, peekTermBrief } from '@/services/termLookup';
 import { ensureNodeContent } from '@/services/nodeContent';
 import { toggleKeywordBookmark } from '@/services/bookmarks';
 import { useBookmarkStore } from '@/stores/bookmarkStore';
@@ -12,14 +12,17 @@ import { useCognitionStore } from '@/stores/cognitionStore';
 import type { NodeContent } from '@/types';
 
 /**
- * 悬浮详细窗（M8.1，OUTLINE-NEXT §4）：右键术语/知识点就地看详细，**不导航、不压栈**。
- * - 术语走 T8（与 /term/:key 同一份内容与缓存键，两边互相命中）；
+ * 悬浮详细窗（M8.1，OUTLINE-NEXT §4）：右键术语/知识点就地看内容，**不导航、不压栈**。
+ * - 术语：T7 简介 / T8 详解两个 tab（m11613 图三：点开的术语统一成悬浮窗，简介与详解都在窗内，
+ *   「在新页打开」保留原来「详细」压栈进 /term 的能力，见 H9）；
  * - 知识点走 T6（ensureNodeContent：命中节点上已有内容就不烧 token；没有则流式生成）；
  * - 窗内正文里的胶囊仍可点：术语 → 再开一个术语窗；关键词 → 再开一个知识点窗（受 3 个上限约束）。
  */
 
+export type TermTab = 'brief' | 'detail';
+
 export type FloatingDetailSpec =
-  | { kind: 'term'; termKey: string; label: string; context: string }
+  | { kind: 'term'; termKey: string; label: string; context: string; tab?: TermTab }
   | { kind: 'concept'; nodeId: string; label: string };
 
 export interface FloatingDetailWindowProps {
@@ -45,6 +48,12 @@ export function FloatingDetailWindow({
 }: FloatingDetailWindowProps) {
   const nodes = useCognitionStore((state) => state.nodes);
   const bookmarks = useBookmarkStore((state) => state.bookmarks);
+  /** 术语：简介（T7）状态。 */
+  const [brief, setBrief] = useState<string | null>(() => (spec.kind === 'term' ? peekTermBrief(spec.termKey) ?? null : null));
+  const [briefLoading, setBriefLoading] = useState(false);
+  const [briefError, setBriefError] = useState<string | null>(null);
+  const [briefAttempt, setBriefAttempt] = useState(0);
+  /** 术语详解 / 知识点正文状态。 */
   const [content, setContent] = useState<NodeContent | null>(null);
   const [stream, setStream] = useState('');
   const [loading, setLoading] = useState(true);
@@ -53,6 +62,13 @@ export function FloatingDetailWindow({
   const alive = useRef(true);
   // 用稳定的 key 做依赖：spec 是每次渲染新建的对象，直接进 deps 会无限重载
   const specKey = spec.kind === 'term' ? 'term:' + spec.termKey + ':' + spec.context : 'node:' + spec.nodeId;
+  /** 打开时想看的 tab：点胶囊看简介、右键「悬浮详细」看详解。 */
+  const requestedTab: TermTab = spec.kind === 'term' ? spec.tab ?? 'detail' : 'detail';
+  const [tab, setTab] = useState<TermTab>(requestedTab);
+  const tabRefs = useRef<Record<TermTab, HTMLButtonElement | null>>({ brief: null, detail: null });
+  /** 两路内容各自「这一份已经请求过」的标记，切 tab 回来不重复烧 token。 */
+  const briefLoadedRef = useRef<string | null>(null);
+  const detailLoadedRef = useRef<string | null>(null);
 
   const title = spec.kind === 'term' ? spec.label || spec.termKey : spec.label;
   const canonicalKey = spec.kind === 'term' ? spec.termKey : (nodes[spec.nodeId]?.canonicalKey ?? spec.label);
@@ -63,11 +79,55 @@ export function FloatingDetailWindow({
     return () => { alive.current = false; };
   }, []);
 
+  // 换目标：tab 回到来源指定值，两路内容清空（否则上一个术语的正文会闪一下）
   useEffect(() => {
+    setTab(requestedTab);
+    setContent(null);
+    setStream('');
+    setError(null);
+    setLoading(true);
+    detailLoadedRef.current = null;
+    setBrief(spec.kind === 'term' ? peekTermBrief(spec.termKey) ?? null : null);
+    setBriefError(null);
+    setBriefLoading(false);
+    briefLoadedRef.current = null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- spec 用 specKey/requestedTab 表达变化
+  }, [specKey, requestedTab]);
+
+  // 简介：秒开内存里那一份；没有才请求 T7（进窗默认 tab 是简介，必须先有内容）
+  useEffect(() => {
+    if (spec.kind !== 'term' || tab !== 'brief') return;
+    const key = specKey + '#brief#' + briefAttempt;
+    if (briefLoadedRef.current === key) return;
+    briefLoadedRef.current = key;
+    if (briefAttempt === 0 && brief !== null) return; // 已经由 peekTermBrief / 上次加载填好
+    let cancelled = false;
+    setBriefLoading(true);
+    setBriefError(null);
+    loadTermBrief({ termKey: spec.termKey, label: title || spec.termKey, context: spec.context })
+      .then((result) => {
+        if (cancelled) return;
+        setBrief(result.brief);
+        setBriefLoading(false);
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return;
+        setBriefError(caught instanceof Error ? caught.message : String(caught));
+        setBriefLoading(false);
+      });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- brief 只用于判断「已有内容」
+  }, [specKey, tab, briefAttempt]);
+
+  // 详解 / 知识点正文：concept 总是要；term 只在切到详解 tab 时才请求 T8（不白烧 token）
+  useEffect(() => {
+    if (spec.kind === 'term' && tab !== 'detail') return;
+    const key = specKey + '#detail#' + attempt;
+    if (detailLoadedRef.current === key) return;
+    detailLoadedRef.current = key;
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setContent(null);
     setStream('');
     const fail = (caught: unknown) => {
       if (cancelled) return;
@@ -75,7 +135,7 @@ export function FloatingDetailWindow({
       setLoading(false);
     };
     if (spec.kind === 'term') {
-      loadTermDetail({ termKey: spec.termKey, label: spec.label || spec.termKey, context: spec.context })
+      loadTermDetail({ termKey: spec.termKey, label: title || spec.termKey, context: spec.context })
         .then((result) => {
           if (cancelled) return;
           setContent(result);
@@ -95,20 +155,102 @@ export function FloatingDetailWindow({
     }
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- spec 用 specKey 表达变化
-  }, [specKey, attempt]);
+  }, [specKey, tab, attempt]);
 
   const retry = () => setAttempt((value) => value + 1);
+  const retryBrief = () => setBriefAttempt((value) => value + 1);
   const markdown = content?.markdown ?? stream;
   const showStream = loading && stream.length > 0;
+  const busy = spec.kind === 'term' && tab === 'brief' ? briefLoading : loading;
+
+  const tabBar = spec.kind === 'term' ? (
+    <div
+      role="tablist"
+      aria-label="术语内容"
+      className="flex gap-1 rounded-full bg-sunken p-1"
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        const next: TermTab = tab === 'brief' ? 'detail' : 'brief';
+        setTab(next);
+        tabRefs.current[next]?.focus();
+      }}
+    >
+      {(['brief', 'detail'] as const).map((value) => (
+        <button
+          key={value}
+          ref={(element) => { tabRefs.current[value] = element; }}
+          type="button"
+          role="tab"
+          aria-selected={tab === value}
+          tabIndex={tab === value ? 0 : -1}
+          onClick={() => setTab(value)}
+          className={[
+            'flex-1 rounded-full px-3 py-1 text-xs transition-colors',
+            tab === value ? 'bg-surface font-medium text-ink shadow-sm' : 'text-muted hover:text-ink',
+          ].join(' ')}
+        >
+          {value === 'brief' ? '简介' : '详解'}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
+  const briefBody = briefError !== null ? (
+    <div className="space-y-2">
+      <p className="text-sm text-danger">{briefError}</p>
+      <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={14} />} onClick={retryBrief}>重试</Button>
+    </div>
+  ) : briefLoading && brief === null ? (
+    <div className="space-y-2">
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-5/6" />
+    </div>
+  ) : brief === null ? (
+    <p className="text-sm text-muted">没拿到简介。切到「详解」看看，或重试一次。</p>
+  ) : (
+    <p className="whitespace-pre-wrap text-sm leading-7 text-ink">{brief}</p>
+  );
+
+  const detailBody = error !== null ? (
+    <div className="space-y-2">
+      <p className="text-sm text-danger">{error}</p>
+      <p className="text-xs text-muted">检查模型设置后重试；或者先关掉这个窗，稍后再看。</p>
+      <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={14} />} onClick={retry}>重试</Button>
+    </div>
+  ) : showStream ? (
+    <MarkdownView
+      content={stream}
+      onTermClick={(termKey) => onOpenTerm(termKey, title)}
+      onKwClick={(key, display) => onOpenConcept(key, display ?? key)}
+    />
+  ) : loading ? (
+    <div className="space-y-2">
+      <Skeleton className="h-5 w-2/3" />
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-5/6" />
+      <Skeleton className="h-4 w-4/6" />
+    </div>
+  ) : content === null ? (
+    <p className="text-sm text-muted">没拿到内容。可以重试一次，或先在新页打开。</p>
+  ) : (
+    <MarkdownView
+      content={markdown}
+      onTermClick={(termKey) => onOpenTerm(termKey, title)}
+      onKwClick={(key, display) => onOpenConcept(key, display ?? key)}
+    />
+  );
 
   return (
     <FloatingWindow
       title={title}
-      subtitle={spec.kind === 'term' ? '术语详细 · T8' : '知识点 · T6'}
+      subtitle={spec.kind === 'term' ? (tab === 'brief' ? '术语 · 简介 · T7' : '术语 · 详解 · T8') : '知识点 · T6'}
       icon={spec.kind === 'term' ? 'bookmark' : 'network'}
+      ariaLabel={spec.kind === 'term' ? '术语：' + title : title}
       zIndex={45 + (stackIndex % 3)}
       onClose={onClose}
-      busy={loading}
+      busy={busy}
+      headerExtra={tabBar}
       footer={
         <div className="flex items-center gap-2">
           <Button
@@ -131,34 +273,7 @@ export function FloatingDetailWindow({
         </div>
       }
     >
-      {error !== null ? (
-        <div className="space-y-2">
-          <p className="text-sm text-danger">{error}</p>
-          <p className="text-xs text-muted">检查模型设置后重试；或者先关掉这个窗，稍后再看。</p>
-          <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={14} />} onClick={retry}>重试</Button>
-        </div>
-      ) : showStream ? (
-        <MarkdownView
-          content={stream}
-          onTermClick={(termKey) => onOpenTerm(termKey, title)}
-          onKwClick={(key, display) => onOpenConcept(key, display ?? key)}
-        />
-      ) : loading ? (
-        <div className="space-y-2">
-          <Skeleton className="h-5 w-2/3" />
-          <Skeleton className="h-4 w-full" />
-          <Skeleton className="h-4 w-5/6" />
-          <Skeleton className="h-4 w-4/6" />
-        </div>
-      ) : content === null ? (
-        <p className="text-sm text-muted">没拿到内容。可以重试一次，或先在新页打开。</p>
-      ) : (
-        <MarkdownView
-          content={markdown}
-          onTermClick={(termKey) => onOpenTerm(termKey, title)}
-          onKwClick={(key, display) => onOpenConcept(key, display ?? key)}
-        />
-      )}
+      {spec.kind === 'term' && tab === 'brief' ? briefBody : detailBody}
     </FloatingWindow>
   );
 }

@@ -80,12 +80,20 @@ const KW_CLASS =
 /**
  * 关键词胶囊拆成两半（m09891）：左半「进去学」、右半「先收藏」。
  * 不能在一个 button 里再套 button（非法 HTML，读屏/键盘只认得到一个动作），
- * 所以用 span 包住两个真按钮，光学对齐的 .kn-capsule 移到外层，避免上下各补偿一次。
+ * 所以用 span 包住两个真按钮。
+ *
+ * 药丸外观必须整体挂在外层 span 上（m11613 图一「未填充完全」）：两个按钮宽度是小数，
+ * 浏览器亚像素排版在接缝处会留 1px 的父级透底（= 纸底色），背景/边框再分给两个盒子，
+ * 看起来就是「右半块挂上去、没填满」。现在外层是一颗实心药丸，两个按钮只做透明热区，
+ * 分隔线画成 white/30 压在 teal 实心底上（而不是压在纸底上）。
+ * .capsule 的 hover 上浮与 .kn-capsule 的光学补偿也都留在这层，避免子按钮各补偿一次。
  */
+const KW_SHELL_CLASS =
+  'capsule kn-capsule inline-flex items-stretch overflow-hidden rounded-full border-2 border-ink/70 bg-teal align-middle text-[13px] font-bold leading-none text-white';
 const KW_LEFT_CLASS =
-  'capsule sweep-teal inline-flex items-center gap-1 rounded-l-full rounded-r-none border-2 border-r-0 border-ink/70 px-2.5 py-1 text-[13px] font-bold leading-none text-white hover:bg-teal/90';
+  'inline-flex items-center gap-1 px-2.5 py-1 text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/90';
 const KW_BOOKMARK_CLASS =
-  'capsule inline-flex items-center rounded-l-none rounded-r-full border-2 border-l-2 border-ink/70 border-l-white/30 bg-teal px-1.5 py-1 leading-none text-white hover:bg-teal/80';
+  'inline-flex items-center border-l-2 border-white/30 px-1.5 py-1 text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/90';
 
 /**
  * 没有 onKwClick 时的关键词胶囊（M7.1）：自己完成「复用/新建节点 → 压栈 → 导航」，
@@ -152,7 +160,7 @@ function KeywordFallbackButton(props: {
 
 export interface MarkdownViewProps {
   content: string;
-  /** 点击 [[term]] 时回调（页面据此打开 TermPopover，不压栈）。 */
+  /** 点击 [[term]] 时回调（页面据此打开术语悬浮窗，不压栈）。 */
   onTermClick?: (termKey: string) => void;
   /**
    * 点击 [[kw]] 时回调（key = canonicalKey）。页面据此复用/新建节点、压栈并导航；
@@ -359,7 +367,7 @@ export function MarkdownView({
         }
         return (
           <span
-            className="kn-capsule inline-flex items-center align-middle"
+            className={KW_SHELL_CLASS}
             onContextMenu={(event) => {
               const handler = handlers.current.onKwContextMenu;
               if (handler === undefined) return;

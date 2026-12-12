@@ -13,7 +13,6 @@ import { XpBar } from '@/components/ui/GameHud';
 import { DifficultyMeter } from '@/components/ui/DifficultyMeter';
 import { DIFFICULTY_META, nodeDepthOf, resolveNodeDifficulty } from '@/services/difficulty';
 import { collectQuizGaps } from '@/services/quizPortrait';
-import { TermPopover } from '@/components/TermPopover';
 import { ContextMenu } from '@/components/floating/ContextMenu';
 import { FloatingDetailWindow, type FloatingDetailSpec } from '@/components/floating/FloatingDetailWindow';
 import { capWindows } from '@/components/floating/geometry';
@@ -106,7 +105,6 @@ export function NodePage() {
   const [opening, setOpening] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
-  const [termKey, setTermKey] = useState<string | null>(null);
   /** 右键菜单（M8.1）：术语/关键词胶囊各一套菜单，锚点是鼠标位置。 */
   const [termMenu, setTermMenu] = useState<{ x: number; y: number; termKey: string } | null>(null);
   const [kwMenu, setKwMenu] = useState<{ x: number; y: number; key: string; text?: string } | null>(null);
@@ -311,6 +309,12 @@ export function NodePage() {
   };
   const closeDetail = (key: string) => setDetails((list) => list.filter((item) => item.key !== key));
 
+  /** 术语简介：m11613 图三之后简介也进悬浮窗（brief tab），不再弹居中模态。 */
+  const openTermBrief = (key: string) => {
+    if (nodeId !== undefined) useCognitionStore.getState().recordTermOpen(nodeId, key);
+    openDetail({ kind: 'term', termKey: key, label: key, context: node?.label ?? '知识导航', tab: 'brief' });
+  };
+
   /** 术语「悬浮详细」：T8 详情，不压栈、不导航（H9 只对点击「详细」生效）。 */
   const openTermWindow = (key: string) => {
     if (nodeId !== undefined) useCognitionStore.getState().recordTermOpen(nodeId, key);
@@ -415,14 +419,14 @@ export function NodePage() {
   const items = batch?.items ?? [];
   const currentMark = state?.mastery;
 
-  // 键盘：1–9 选候选、Shift+1–9 收藏候选、B 收藏当前知识点、R 刷新、Esc 关浮层（输入框内不拦截）
+  // 键盘：1–9 选候选、Shift+1–9 收藏候选、S 收藏当前知识点（m11613 从 B 改过来）、R 刷新、Esc 关浮层（输入框内不拦截）
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
-      if (event.key === 'Escape') { setTermKey(null); setDrawer(false); setCorrectionOpen(false); return; }
+      if (event.key === 'Escape') { setDrawer(false); setCorrectionOpen(false); return; }
       if (event.key === 'r' || event.key === 'R') { refreshCandidates(); return; }
-      if (event.key === 'b' || event.key === 'B') { bookmarkCurrent(); return; }
+      if (event.key === 's' || event.key === 'S') { bookmarkCurrent(); return; }
       // Shift+数字时 event.key 会变成 !@#…（US 布局），所以用 event.code 认数字行，跨布局一致
       const digit = /^Digit([1-9])$/.exec(event.code);
       const n = digit !== null ? Number(digit[1]) : Number(event.key);
@@ -475,8 +479,8 @@ export function NodePage() {
                 type="button"
                 onClick={bookmarkCurrent}
                 aria-pressed={currentBookmarked}
-                aria-label={currentBookmarked ? '取消收藏当前知识点' : '把当前知识点收进书签（B）'}
-                title={currentBookmarked ? '已在书签里（点一下取消）' : '收进书签，稍后再学（B）'}
+                aria-label={currentBookmarked ? '取消收藏当前知识点' : '把当前知识点收进书签（S）'}
+                title={currentBookmarked ? '已在书签里（点一下取消）' : '收进书签，稍后再学（S）'}
                 className={[
                   'pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 sticker',
                   currentBookmarked
@@ -620,10 +624,7 @@ export function NodePage() {
             {content?.example !== undefined && !streamingNow ? (
               <ExampleCallout
                 example={content.example}
-                onTermClick={(key) => {
-                  if (nodeId !== undefined) useCognitionStore.getState().recordTermOpen(nodeId, key);
-                  setTermKey(key);
-                }}
+                onTermClick={openTermBrief}
                 onKwClick={openKw}
                 onTermContextMenu={(key, x, y) => setTermMenu({ x, y, termKey: key })}
                 onKwContextMenu={(key, text, x, y) => setKwMenu({ x, y, key, ...(text === undefined ? {} : { text }) })}
@@ -636,10 +637,7 @@ export function NodePage() {
               // 例子由上方 ExampleCallout 单独呈现：正文里模型自己写的「例子/示例」小节要切掉，
               // 否则页面上会出现两个例子（2026-12-09 用户反馈）
               content={stripExampleSection(stripDuplicateHeading(streamingNow ? streaming : content?.markdown ?? '', node.label))}
-              onTermClick={(key) => {
-                if (nodeId !== undefined) useCognitionStore.getState().recordTermOpen(nodeId, key);
-                setTermKey(key);
-              }}
+              onTermClick={openTermBrief}
               onKwClick={openKw}
               onKwBookmark={bookmarkKw}
               onTermContextMenu={(key, x, y) => setTermMenu({ x, y, termKey: key })}
@@ -805,10 +803,7 @@ export function NodePage() {
               id: 'brief',
               label: '看简介',
               icon: 'book',
-              onSelect: () => {
-                if (nodeId !== undefined) useCognitionStore.getState().recordTermOpen(nodeId, termMenu.termKey);
-                setTermKey(termMenu.termKey);
-              },
+              onSelect: () => openTermBrief(termMenu.termKey),
             },
             { id: 'detail', label: '悬浮详细', icon: 'layers', onSelect: () => openTermWindow(termMenu.termKey) },
             {
@@ -869,21 +864,10 @@ export function NodePage() {
               navigate('/node/' + encodeURIComponent(spec.nodeId));
             }
           }}
-          onOpenTerm={(key, context) => openDetail({ kind: 'term', termKey: key, label: key, context })}
+          onOpenTerm={(key, context) => openDetail({ kind: 'term', termKey: key, label: key, context, tab: 'brief' })}
           onOpenConcept={(_canonicalKey, label) => { void resolveConceptNodeWithAliases({ label, granularity: 2 }).then((result) => openDetail({ kind: 'concept', nodeId: result.nodeId, label })); }}
         />
       ))}
-      {termKey ? (
-        <TermPopover
-          termKey={termKey}
-          context={node.label}
-          onClose={() => setTermKey(null)}
-          onOpenDetail={(key) => {
-            openTermDetail(key, key, node.id);
-            navigate('/term/' + encodeURIComponent(key) + '?node=' + encodeURIComponent(node.id));
-          }}
-        />
-      ) : null}
       <GenealogyDrawer open={drawer} onClose={() => setDrawer(false)} nodeId={node.id} />
     </div>
   );

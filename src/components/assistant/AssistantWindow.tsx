@@ -146,6 +146,10 @@ export function AssistantWindow() {
 
   if (!open) return null;
 
+  /**
+   * 关窗 = 收起（对话与草稿都留在 store 里，Alt+Q / 悬浮球随时再打开）。
+   * m11613 图四：原来又传 onMinimize={handleClose}，两个按钮做的是同一件事，去掉 ↓ 只留 ×。
+   */
   const handleClose = (): void => setOpen(false);
 
   const submit = (): void => {
@@ -313,7 +317,6 @@ export function AssistantWindow() {
       subtitle={busy ? '正在回答…' : '随身问答 · ' + modelLabel}
       icon="message"
       onClose={handleClose}
-      onMinimize={handleClose}
       initialRect={geometry.rect}
       width={geometry.width}
       height={geometry.height}

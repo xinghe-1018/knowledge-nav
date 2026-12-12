@@ -223,7 +223,7 @@ export function BookmarksPage() {
       <PageHeader
         eyebrow="谱系"
         title="书签"
-        subtitle="想学但还没学的知识点先插在这里。每条都记着你是在哪一页收藏的——学完一个，点「回到收藏处」就回到当时那一页，剩下的候选还在原地等着。"
+        subtitle="想学但还没学的知识点先插在这里，按 Alt+B 随时回到这一页。每条都记着你是在哪一页收藏的——学完一个，点「回到收藏处」就回到当时那一页，剩下的候选还在原地等着。"
         actions={
           <div className="flex items-center gap-2">
             <Badge tone="accent" icon={<Icon name="bookmark-plus" size={12} />}>待学 {pendingTotal}</Badge>
@@ -247,7 +247,7 @@ export function BookmarksPage() {
         <EmptyState
           icon="bookmark-plus"
           title="书签还是空的"
-          description="在知识点页面右侧的候选卡上点书签图标（或按 Shift+1…9），把想学的先存起来；正文里的关键词胶囊、标题旁的书签按钮也都能收。收藏不建节点、不烧 token，点开才生成。"
+          description="在候选卡上点书签图标（或按 Shift+1…9）先存起来，正文里的关键词胶囊、标题旁的书签按钮也能收；按 Alt+B 随时回到这里。收藏不建节点、不烧 token，点开才生成。"
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <Button variant="primary" icon={<Icon name="signpost" size={15} />} onClick={() => navigate('/entry')}>去入口开始</Button>

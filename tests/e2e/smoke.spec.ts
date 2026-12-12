@@ -302,7 +302,7 @@ test.describe('知识树层级与密度（m02962）', () => {
     await expect(page.getByText('继续探索')).toBeVisible();
 
     // 点正文里的关键词下钻两次 → 记录父子（原先只建节点、不建边，树里全成孤根）
-    const kw = page.locator('article button.capsule.sweep-teal');
+    const kw = page.locator('article .kn-capsule button');
     if (await kw.count()) {
       await kw.first().click();
       await expect(page.locator('main h1').first()).not.toHaveText(/计算机$/);
@@ -638,7 +638,7 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
 
 
 test.describe('正文标记导航（H8 / H10）', () => {
-  test('H8：内联术语 → 简介弹窗不压栈（URL 不变），「详细」才压栈进 /term（H9）', async ({ page }) => {
+  test('H8：内联术语 → 悬浮窗看简介不压栈（URL 不变），「在新页打开」才压栈进 /term（H9）', async ({ page }) => {
     await pickDirection(page);
     await page.getByRole('button', { name: '直接开始小测' }).click();
     await answerUntilReport(page);
@@ -648,18 +648,22 @@ test.describe('正文标记导航（H8 / H10）', () => {
     const nodeUrl = page.url();
 
     await page.locator('main').getByRole('button', { name: /相关术语：算法/ }).click();
-    const popover = page.getByRole('dialog', { name: '术语简介：算法' });
-    await expect(popover).toBeVisible();
-    // m08325：小字说明已全部删除（用户要求），弹窗存在即证明未压栈
-    await expect(popover.getByText(/简介弹窗不压栈|H8\/H9/)).toHaveCount(0);
-    await expect(page).toHaveURL(nodeUrl); // H8：弹窗不压栈、URL 不变
+    // m11613 图三：点开的术语统一成悬浮窗（简介/详解两个 tab），不是居中模态
+    const win = page.getByRole('dialog', { name: '术语：算法' });
+    await expect(win).toBeVisible();
+    await expect(win.getByRole('tab', { name: '简介' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(nodeUrl); // H8：悬浮窗不压栈、URL 不变
 
     await page.keyboard.press('Escape');
-    await expect(popover).toBeHidden();
+    await expect(win).toBeHidden();
     await expect(page).toHaveURL(nodeUrl);
 
     await page.locator('main').getByRole('button', { name: /相关术语：算法/ }).click();
-    await popover.getByRole('button', { name: '详细' }).click();
+    // 切到「详解」才请求 T8（懒加载），然后「在新页打开」= 原「详细」压栈能力（H9）
+    await win.getByRole('tab', { name: '详解' }).click();
+    await expect(win.getByRole('tab', { name: '详解' })).toHaveAttribute('aria-selected', 'true');
+    await expect(win.getByText(/术语 · 详解 · T8/)).toBeVisible();
+    await win.getByRole('button', { name: '在新页打开' }).click();
     await expect(page).toHaveURL(/\/term\//); // H9：详细页压栈
     await expect(page.locator('main h1').first()).toContainText('算法');
   });
@@ -670,7 +674,7 @@ test.describe('正文标记导航（H8 / H10）', () => {
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await page.locator('main').getByRole('button', { name: /相关术语：算法/ }).click();
-    await page.getByRole('dialog', { name: '术语简介：算法' }).getByRole('button', { name: '详细' }).click();
+    await page.getByRole('dialog', { name: '术语：算法' }).getByRole('button', { name: '在新页打开' }).click();
     await expect(page).toHaveURL(/\/term\//);
     await expect(page.locator('main h1').first()).toContainText('算法');
     // 第一站（从节点进来）：按钮仍是「回退到来源」
@@ -680,12 +684,12 @@ test.describe('正文标记导航（H8 / H10）', () => {
     const relatedChips = page.locator('aside button').filter({ hasNotText: '作为关键词下钻' });
     test.skip((await relatedChips.count()) === 0, 'mock 正文没有标记其它术语');
     const nextTerm = (await relatedChips.first().innerText()).trim();
-    // M7.2：点术语先出简介弹窗（不压栈），「详细」才进新术语页
+    // M7.2 / m11613：点术语先出悬浮窗简介（不压栈），「在新页打开」才进新术语页
     await relatedChips.first().click();
-    const brief = page.getByRole('dialog', { name: '术语简介：' + nextTerm });
+    const brief = page.getByRole('dialog', { name: '术语：' + nextTerm });
     await expect(brief).toBeVisible();
     await expect(page.locator('main h1').first()).toContainText('算法');
-    await brief.getByRole('button', { name: '详细' }).click();
+    await brief.getByRole('button', { name: '在新页打开' }).click();
     await expect(page.locator('main h1').first()).toContainText(nextTerm);
     // 第二站：按钮改成「返回上一个术语：<上一站>」，并且真的能回到上一个术语
     await expect(page.getByRole('button', { name: '返回上一个术语：算法' })).toBeVisible();
@@ -823,7 +827,12 @@ test.describe('成本与错题本（m01858）', () => {
       if (!Number.isFinite(value)) return 0;
       return (text ?? '').includes('K') ? Math.round(value * 1000) : Math.round(value);
     };
-    const before = parse(await page.locator('header').getByText(/tokens/).textContent());
+    // m11613 图二：顶栏不再放 token/缓存，累计值只在设置 → 成本卡
+    const readTokens = async (): Promise<number> => {
+      await gotoSettingsTab(page, 'cost');
+      return parse(await page.getByText('token 累计').locator('..').locator('p').first().textContent());
+    };
+    const before = await readTokens();
     expect(before).toBeGreaterThan(0);
     // 等 write-through 真落进 IndexedDB 再刷新（固定 400ms 在负载高时会假失败，m06717）
     await expect
@@ -854,8 +863,8 @@ test.describe('成本与错题本（m01858）', () => {
       )
       .toBeGreaterThan(0);
     await page.reload();
-    await expect(page.getByText('已答').first()).toContainText('1');
-    const after = parse(await page.locator('header').getByText(/tokens/).textContent());
+    // 「已答 1」的续测快照恢复由测量持久化用例覆盖；这里只验成本累计不倒退
+    const after = await readTokens();
     // 刷新后累计值不清零；续测可能再发一次 T3，所以只要求不倒退
     expect(after).toBeGreaterThanOrEqual(before);
   });
@@ -885,8 +894,8 @@ test.describe('可点性（m01966）', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
 
-    await page.locator('header').getByRole('link', { name: /token 消耗/ }).click();
-    await expect(page).toHaveURL(/\/settings$/);
+    // m11613 图二：顶栏不再放 token/缓存消耗（只在设置 → 成本）
+    await expect(page.locator('header')).not.toContainText(/tokens/);
     await page.goto('/entry');
     await page.locator('header').getByRole('link', { name: /mock 模式|真模型/ }).click();
     await expect(page).toHaveURL(/\/settings$/);
@@ -1218,7 +1227,7 @@ test.describe('自动术语：没打标记的专业词也能点开解释（m0474
     const autoTerm = page.locator('main').getByRole('button', { name: '马尔可夫决策过程' });
     await expect(autoTerm).toBeVisible();
     await autoTerm.click();
-    await expect(page.getByRole('dialog', { name: '术语简介：马尔可夫决策过程' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: '术语：马尔可夫决策过程' })).toBeVisible();
     // 点完不压栈：URL 仍是节点页（H8）
     await expect(page).toHaveURL(/\/node\/auto-term-node/);
   });
@@ -1687,25 +1696,39 @@ test.describe('书签：想学清单与回到收藏处（m09891）', () => {
     await expect(page.locator('main h1').first()).toContainText('计算机');
   });
 
-  test('快捷键：Shift+1 收藏候选、B 收藏当前知识点', async ({ page }) => {
+  test('快捷键：Shift+1 收藏候选、S 收藏当前知识点、Alt+B 打开书签页', async ({ page }) => {
     await openFirstNode(page);
     const labels = await candidateLabels(page);
     await page.locator('main h1').first().click();
     await page.keyboard.press('Shift+Digit1');
     await expect(page.getByLabel('待学书签 1 条')).toBeVisible();
     await expect(page.getByRole('button', { name: '取消收藏候选 ' + labels[0] })).toHaveAttribute('aria-pressed', 'true');
-    await page.keyboard.press('b');
+    // m11613：B 让给浏览器/输入法，收藏改成 S；Alt+B 单独负责打开书签页
+    await page.keyboard.press('s');
     await expect(page.getByLabel('待学书签 2 条')).toBeVisible();
     await expect(page.getByRole('button', { name: '取消收藏当前知识点' })).toBeVisible();
     // 再按一次取消，计数回落
-    await page.keyboard.press('b');
+    await page.keyboard.press('s');
     await expect(page.getByLabel('待学书签 1 条')).toBeVisible();
+
+    await page.keyboard.press('Alt+KeyB');
+    await expect(page).toHaveURL(/\/bookmarks$/);
+    await expect(page.getByRole('heading', { level: 1, name: '书签' })).toBeVisible();
   });
 
   test('正文关键词胶囊上的书签按钮：收藏但不跳转（URL 不变）', async ({ page }) => {
     await openFirstNode(page);
     const kwBookmark = page.locator('button[aria-label^="把「"]').first();
     await expect(kwBookmark).toBeVisible();
+    // m11613 图一：实心药丸挂在外层 span（背景/边框/圆角/裁剪），左右两个 button 只是透明热区——
+    // 接缝处不再透出父级纸底，也不会出现「只填了一半」
+    // 关键词胶囊外层是 span.kn-capsule；术语胶囊是 button.kn-capsule（单按钮，别混淆）
+    const shell = page.locator('article span.kn-capsule').first();
+    await expect(shell).toHaveCSS('background-color', 'rgb(63, 125, 78)');
+    await expect(shell).toHaveCSS('overflow', 'hidden');
+    expect(
+      await shell.evaluate((el) => el.querySelector('button') !== null && getComputedStyle(el.querySelector('button') as HTMLElement).backgroundColor),
+    ).toBe('rgba(0, 0, 0, 0)');
     const url = page.url();
     await kwBookmark.click();
     expect(page.url()).toBe(url);
@@ -2154,7 +2177,7 @@ test.describe('右键悬浮详细（M8.1，m10160）', () => {
     await expect(page).toHaveURL(nodeUrl); // 不导航
     const dialog = page.getByRole('dialog', { name: '泛化' });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText('术语详细 · T8')).toBeVisible();
+    await expect(dialog.getByText('术语 · 详解 · T8')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
 
@@ -2247,11 +2270,13 @@ test.describe('术语页点术语先简介（M7.2，m10163）', () => {
     const capsule = page.locator('main').getByRole('button', { name: /梯度/ }).first();
     await expect(capsule).toBeVisible({ timeout: 15000 });
     await capsule.click();
-    const popover = page.getByRole('dialog', { name: '术语简介：梯度' });
-    await expect(popover).toBeVisible();
+    const win = page.getByRole('dialog', { name: '术语：梯度' });
+    await expect(win).toBeVisible();
+    await expect(win.getByRole('tab', { name: '简介' })).toHaveAttribute('aria-selected', 'true');
     await expect(page).toHaveURL(termUrl); // H8：先简介，不压栈
 
-    await popover.getByRole('button', { name: '详细' }).click();
+    await win.getByRole('tab', { name: '详解' }).click();
+    await win.getByRole('button', { name: '在新页打开' }).click();
     await expect(page).toHaveURL(/\/term\//);
     await expect(page.locator('main h1').first()).toContainText('梯度');
   });
@@ -2266,6 +2291,9 @@ test.describe('随身问答助手（M9，m10156）', () => {
     await page.keyboard.press('Alt+KeyQ');
     const dialog = page.getByRole('dialog', { name: '学习助手' });
     await expect(dialog).toBeVisible();
+    // m11613 图四：右侧 ↓ 与 × 能力重合（都只是关窗/收起），只留 ×
+    await expect(dialog.getByRole('button', { name: '收起学习助手' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: '关闭学习助手' })).toHaveCount(1);
 
     const input = dialog.getByRole('textbox');
     await input.fill('这个词和相邻概念怎么区分？');
