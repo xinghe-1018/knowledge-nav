@@ -552,23 +552,25 @@ export function EntryPage() {
             {direction ? <Badge tone="accent" icon={<Icon name="compass" size={12} />}>{direction}</Badge> : null}
           </div>
 
-          {/* 方向面包屑：可回退到任意上层 */}
-          <nav aria-label="方向路径" className="mb-4 flex flex-wrap items-center gap-1 text-sm">
-            <button type="button" onClick={() => { setPath([]); setPending(null); }} className={['rounded px-1.5 py-0.5 hover:bg-sunken', path.length === 0 ? 'font-medium text-accent-hover' : 'text-muted'].join(' ')}>
-              全部方向
-            </button>
-            {path.map((p, i) => (
-              <span key={p + i} className="flex items-center gap-1">
-                <Icon name="chevron-right" size={14} className="text-line-strong" />
-                <button type="button" onClick={() => { setPath((prev) => prev.slice(0, i + 1)); setPending(null); }} className={['rounded px-1.5 py-0.5 hover:bg-sunken', i === path.length - 1 ? 'font-medium text-ink' : 'text-muted'].join(' ')}>
-                  {p}
-                </button>
-              </span>
-            ))}
-          </nav>
+          {/* 方向面包屑：只在进入某个方向后出现；根层已由下方「全部方向 · 第 N / 3 批」交代上下文（m14372） */}
+          {path.length > 0 ? (
+            <nav aria-label="方向路径" className="mb-4 flex flex-wrap items-center gap-1 text-sm">
+              <button type="button" onClick={() => { setPath([]); setPending(null); }} className="rounded px-1.5 py-0.5 text-muted hover:bg-sunken">
+                全部方向
+              </button>
+              {path.map((p, i) => (
+                <span key={p + i} className="flex items-center gap-1">
+                  <Icon name="chevron-right" size={14} className="text-line-strong" />
+                  <button type="button" onClick={() => { setPath((prev) => prev.slice(0, i + 1)); setPending(null); }} className={['rounded px-1.5 py-0.5 hover:bg-sunken', i === path.length - 1 ? 'font-medium text-ink' : 'text-muted'].join(' ')}>
+                    {p}
+                  </button>
+                </span>
+              ))}
+            </nav>
+          ) : null}
 
           {path.length === 0 ? (
-            <div>
+            <div className="mt-3">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-muted">
                   全部方向 · 第 {(topBatch % DIRECTION_BATCH_COUNT) + 1} / {DIRECTION_BATCH_COUNT} 批

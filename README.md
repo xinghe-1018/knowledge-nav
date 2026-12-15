@@ -2,11 +2,11 @@
 
 LLM 驱动的「关键词节点导航」学习助手——先诊断你的认知边界，再由你自主选关键词下钻/发散，形成可导出、可导入续学的个人知识谱系。**纯前端本地 Web 应用，无后端、无遥测，apiKey 只存本机。**
 
-**当前版本 0.5.1**（状态：成品，M0–M13 已交付；0.5.1 删掉全站解释性小字）。默认 `mockMode = true`，T1–T12 全流程用确定性假数据即可跑通（不烧 token）；接真模型只需在设置页关闭 mock 并填 Base URL / apiKey / Model。
+**当前版本 0.5.2**（状态：成品，M0–M13 已交付；0.5.2 删掉全站解释性小字）。默认 `mockMode = true`，T1–T12 全流程用确定性假数据即可跑通（不烧 token）；接真模型只需在设置页关闭 mock 并填 Base URL / apiKey / Model。
 
 ## 界面预览
 
-> 以下截图为 0.5.1 浏览器版，**开着默认 mock 模式**（内置示例题库与示例正文，不是真实模型输出），方便你复现同一套界面。
+> 以下截图为 0.5.2 浏览器版，**开着默认 mock 模式**（内置示例题库与示例正文，不是真实模型输出），方便你复现同一套界面。
 
 **入口向导**：先选方向（可逐级细分），再自述印象或直接开始小测，最后落到认知边界报告；也可以从顶部「定向直达」卡片直接学一个方向或固定知识点（不强制小测，随时可补测）。
 
@@ -35,7 +35,7 @@ LLM 驱动的「关键词节点导航」学习助手——先诊断你的认知�
 
 ## 从 npm 安装
 
-npm 上已有 `knowledge-nav` 包，但**版本落后于本仓库**：npm latest 是 0.3.2，仓库代码是 0.5.1（0.4.x / 0.5.x 因为 npm 账号的 2FA 策略暂时没能上传）。想要最新功能，请用下面的桌面安装包或源码运行。
+npm 上已有 `knowledge-nav` 包，但**版本落后于本仓库**：npm latest 是 0.3.2，仓库代码是 0.5.2（0.4.x / 0.5.x 因为 npm 账号的 2FA 策略暂时没能上传）。想要最新功能，请用下面的桌面安装包或源码运行。
 
 ```bash
 npx knowledge-nav          # 直接跑 npm 上的 0.3.2，不装到全局
@@ -71,7 +71,7 @@ npm run dev        # http://localhost:5173
 
 不想开浏览器？用打包好的桌面版：
 
-- 安装包：[Releases / v0.5.1](https://github.com/xinghe-1018/knowledge-nav/releases/latest) 里的 `knowledge-nav-0.5.1-win-x64-setup.exe`（约 120 MB）。
+- 安装包：[Releases / v0.5.2](https://github.com/xinghe-1018/knowledge-nav/releases/latest) 里的 `knowledge-nav-0.5.2-win-x64-setup.exe`（约 120 MB）。
 - 双击安装（默认装到 `%LOCALAPPDATA%\Programs\知识导航`，桌面与开始菜单生成「知识导航」快捷方式）。运行后是一个独立窗口，内置本地服务（固定 `127.0.0.1:4173`），**关窗口即退出**。
 - **数据独立**：桌面版用自己的一套浏览器配置（独立 IndexedDB），你之前用浏览器版学的东西不会自动出现；要带过去，用「设置 → 导出」存一份，再到桌面版「导入」，反过来也一样。别同时开浏览器版和桌面版。
 - 安装包未做代码签名：首次运行 Windows SmartScreen 会拦一下，点「更多信息 → 仍要运行」。
@@ -138,7 +138,7 @@ npm run dev        # http://localhost:5173
 - 设置页按 5 个 tab 组织：模型 / 学习 / 数据 / 成本 / 关于（关于里能看版本并检查更新：Web 版查 npm，桌面版查 GitHub Release 且要求有安装包资产）。
 - 已采纳组件（§16）：elkjs / fuse.js / fastest-levenshtein / react-markdown + remark-gfm / @xyflow/react / Dexie / zod / Vercel AI SDK。
 
-## 验收（实测，0.5.1）
+## 验收（实测，0.5.2）
 - `tsc --noEmit`：0 错（205 个文件）。
 - `vitest`：**842 例 / 66 文件全绿**（算法单测 + 契约 + 持久化 + 合并冲突 + 别名去重 + 浮窗几何 + 定向直达 + 500 节点性能压测 + 回归）。
 - `vite build`：通过，44 个 asset（42 js + 2 css，js 合计 4.72 MB，路由与 elk/flow/ai/vendor/dexie 按包分割；React 为生产版）。
@@ -163,7 +163,7 @@ npm run dev        # http://localhost:5173
 - [x] M13 定向直达：入口紧凑卡 + 确认门 + 内容页补测提示（H16，0 新 LLM 任务）
 
 ## 已知边界
-- **npm 上的包落后多版**（latest 0.3.2 vs 仓库 0.5.1）：账号开了 2FA，0.4.x / 0.5.x 暂时发不上去；要最新就装桌面版或跑源码。
+- **npm 上的包落后多版**（latest 0.3.2 vs 仓库 0.5.2）：账号开了 2FA，0.4.x / 0.5.x 暂时发不上去；要最新就装桌面版或跑源码。
 - **安装包发布靠手动**：每次发版要自己 `npm run dist:win` 再把 exe 传到 Releases（本仓库没有 CI 自动打包）。
 - 真 DeepSeek / 千问冒烟需用户自己的 apiKey（本仓库不含密钥，验收全程 mock）。
 - elkjs 打包体积较大（~1.4 MB，仅知识树页加载）；后续可换更轻布局或 wasm。

@@ -1957,6 +1957,8 @@ test.describe('入口换一批（M10.4）', () => {
     const chips = page.locator('main div.kn-stagger').first().getByRole('button');
 
     await expect(label).toHaveText('全部方向 · 第 1 / 3 批');
+    // m14372：根层只保留「全部方向 · 第 N / 3 批」一处上下文，不再叠一条同名的面包屑
+    await expect(page.getByRole('navigation', { name: '方向路径' })).toHaveCount(0);
     await expect(chips).toHaveCount(12);
     const first = (await chips.allInnerTexts()).map((text) => text.trim());
     expect(first).toContain('计算机');
@@ -1998,6 +2000,7 @@ test.describe('入口换一批（M10.4）', () => {
     const subLabel = page.getByText(/子方向 · 第 \d 批/);
     const subChips = page.locator('main div.kn-stagger').first().getByRole('button');
     await expect(subLabel).toHaveText('子方向 · 第 1 批');
+    await expect(page.getByRole('navigation', { name: '方向路径' })).toBeVisible();
     await expect(subChips).toHaveCount(8);
     const first = (await subChips.allInnerTexts()).map((text) => text.trim());
 
