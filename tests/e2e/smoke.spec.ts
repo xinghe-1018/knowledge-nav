@@ -2421,6 +2421,11 @@ test.describe('定向直达（m13067）', () => {
     const picker = page.locator('[data-target-picker]');
     await expect(picker).toBeVisible();
     await expect(picker.getByRole('heading', { name: '定向直达' })).toBeVisible();
+    // m14443：定向直达在「第 1 步 · 选方向」下面，中间用一条「或」提示这是另一条路
+    await expect(page.getByText('或', { exact: true })).toHaveCount(1);
+    const step1Heading = await page.getByRole('heading', { name: '第 1 步 · 选方向' }).boundingBox();
+    const pickerBox = await picker.boundingBox();
+    expect(pickerBox!.y).toBeGreaterThan(step1Heading!.y);
 
     const input = page.getByRole('combobox', { name: '定向直达：输入方向或知识点' });
     await input.fill('梯度下降');

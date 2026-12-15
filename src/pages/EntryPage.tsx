@@ -519,30 +519,6 @@ export function EntryPage() {
         </div>
       </Card>
 
-      {/* M13 定向直达（D2）：顶部紧凑卡——只选一个方向 / 直接学一个固定知识点；不选它就照原向导走。 */}
-      {entryDirectEnabled ? (
-        <TargetPicker
-          onPick={handlePickTarget}
-          onDirect={(label) => openTargetConfirm(label, inferTargetKind(label, nodes, DIRECTION_POOL))}
-        />
-      ) : null}
-
-      {/* M13 确认门（D4）：复用判断 / 新建确认 / 粒度 / 归属 / 先诊断边界。 */}
-      {entryDirectEnabled && targetPending !== null ? (
-        <TargetConfirm
-          label={targetPending.label}
-          kind={targetPending.kind}
-          parentNodeId={targetPending.parentNodeId}
-          onKindChange={(kind) => setTargetPending((prev) => (prev === null ? prev : { ...prev, kind }))}
-          onParentChange={(parentNodeId) => setTargetPending((prev) => (prev === null ? prev : { ...prev, parentNodeId }))}
-          onConfirm={() => { void confirmTarget(); }}
-          onDiagnose={diagnoseTarget}
-          onCancel={cancelTarget}
-          busy={targetBusy}
-          error={targetError}
-        />
-      ) : null}
-
       <WizardSteps step={step} onBack={() => setStep(1)} />
 
       {step === 1 ? (
@@ -702,6 +678,34 @@ export function EntryPage() {
           </div>
         </Card>
       )}
+
+      {/* M13 定向直达（D2）：放在方向选择下面，用「或」提示它是另一条路——不选它就照原向导走（m14443）。 */}
+      {step === 1 && entryDirectEnabled ? (
+        <>
+          <div className="my-3.5 flex items-center gap-3 text-xs text-muted">
+            <span className="h-px flex-1 bg-line" />或<span className="h-px flex-1 bg-line" />
+          </div>
+          {/* M13 确认门（D4）：复用判断 / 新建确认 / 粒度 / 归属 / 先诊断边界。 */}
+          <TargetPicker
+            onPick={handlePickTarget}
+            onDirect={(label) => openTargetConfirm(label, inferTargetKind(label, nodes, DIRECTION_POOL))}
+          />
+          {targetPending !== null ? (
+            <TargetConfirm
+              label={targetPending.label}
+              kind={targetPending.kind}
+              parentNodeId={targetPending.parentNodeId}
+              onKindChange={(kind) => setTargetPending((prev) => (prev === null ? prev : { ...prev, kind }))}
+              onParentChange={(parentNodeId) => setTargetPending((prev) => (prev === null ? prev : { ...prev, parentNodeId }))}
+              onConfirm={() => { void confirmTarget(); }}
+              onDiagnose={diagnoseTarget}
+              onCancel={cancelTarget}
+              busy={targetBusy}
+              error={targetError}
+            />
+          ) : null}
+        </>
+      ) : null}
 
       {/* 底部：继续上次 / 导入 / 设置 */}
       <div className="mt-5 grid gap-5 sm:grid-cols-[1.4fr_1fr]">
