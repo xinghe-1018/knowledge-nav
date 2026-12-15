@@ -2347,3 +2347,240 @@ test.describe('随身问答助手（M9，m10156）', () => {
     await expect(ball.first()).toBeVisible();
   });
 });
+
+
+// ---------- M13 定向直达（m13067） ----------
+
+/** 读 IndexedDB 里 nodes / edges 表的全部行（用于断言「不新增节点」「父边真的落库」）。 */
+async function readIdbRows(page: Page, store: 'nodes' | 'edges'): Promise<Array<Record<string, unknown>>> {
+  const rows = await page.evaluate(async (storeName) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('knowledge-nav');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    return await new Promise<unknown[]>((resolve, reject) => {
+      const tx = db.transaction([storeName], 'readonly');
+      const req = tx.objectStore(storeName).getAll();
+      req.onsuccess = () => resolve(req.result as unknown[]);
+      req.onerror = () => reject(req.error);
+    });
+  }, store);
+  return rows as Array<Record<string, unknown>>;
+}
+
+/** 往 IndexedDB 塞一个方向根节点（做「归属方向」选项用），随后页面重载恢复。 */
+async function seedDirectionNode(page: Page, nodeId: string, nodeLabel: string): Promise<void> {
+  await page.evaluate(async ({ id, label }) => {
+    const prov = { model: 'seed', promptVersion: 'seed', generatedAt: Date.now() };
+    const node = {
+      aliases: [],
+      provenance: prov,
+      id,
+      canonicalKey: id,
+      label,
+      kind: 'direction',
+      granularity: 0,
+      parentIds: [],
+    };
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('knowledge-nav');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(['nodes'], 'readwrite');
+      tx.objectStore('nodes').put(node);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }, { id: nodeId, label: nodeLabel });
+}
+
+/** 定向卡：输入 label → 等浮层 → Enter（选中第一条联想 / 新建项）→ 确认门出现（要求已在 /entry）。 */
+async function fillTargetConfirm(page: Page, label: string): Promise<void> {
+  const input = page.getByRole('combobox', { name: '定向直达：输入方向或知识点' });
+  await expect(input).toBeVisible();
+  await input.fill(label);
+  const listbox = page.getByRole('listbox', { name: '定向直达联想' });
+  await expect(listbox).toBeVisible();
+  await input.press('Enter');
+  await expect(page.getByRole('region', { name: '确认直接学：' + label })).toBeVisible();
+}
+
+/** 整页打开 /entry 后走定向卡（全新上下文用；已学过内容时整页打开会被「续学」带回内容页）。 */
+async function openTargetConfirm(page: Page, label: string): Promise<void> {
+  await page.goto('/entry');
+  await fillTargetConfirm(page, label);
+}
+
+test.describe('定向直达（m13067）', () => {
+  test('入口定向卡：输入新知识点 → 确认门 → 直达内容页并给出补测提示条', async ({ page }) => {
+    await page.goto('/entry');
+    const picker = page.locator('[data-target-picker]');
+    await expect(picker).toBeVisible();
+    await expect(picker.getByRole('heading', { name: '定向直达' })).toBeVisible();
+
+    const input = page.getByRole('combobox', { name: '定向直达：输入方向或知识点' });
+    await input.fill('梯度下降');
+    const listbox = page.getByRole('listbox', { name: '定向直达联想' });
+    await expect(listbox).toBeVisible();
+    await expect(listbox.getByRole('option').filter({ hasText: '按新知识点学「梯度下降」' })).toBeVisible();
+
+    await input.press('Enter');
+    const confirm = page.getByRole('region', { name: '确认直接学：梯度下降' });
+    await expect(confirm).toBeVisible();
+    await expect(confirm.getByText('将新建知识点「梯度下降」')).toBeVisible();
+    await expect(confirm.getByRole('button', { name: '直接开始学' })).toBeEnabled();
+
+    await confirm.getByRole('button', { name: '直接开始学' }).click();
+    await expect(page).toHaveURL(/\/node\/[^/]+\?via=direct$/);
+    const notice = page.locator('[data-direct-notice]');
+    await expect(notice).toBeVisible({ timeout: 20000 });
+    await expect(notice).toContainText('定向直达');
+    await expect(notice).toContainText('梯度下降');
+    await expect(page.locator('main h1').first()).toContainText('梯度下降', { timeout: 20000 });
+    // 补测入口就在提示条里
+    await expect(notice.getByRole('button', { name: '补一次边界诊断' })).toBeVisible();
+  });
+
+  test('同一 label 再定向一次：确认门显示「已经学过」，知识树节点数不增加', async ({ page }) => {
+    await openTargetConfirm(page, '梯度下降');
+    await page.getByRole('region', { name: '确认直接学：梯度下降' }).getByRole('button', { name: '直接开始学' }).click();
+    await expect(page).toHaveURL(/\/node\/[^/]+\?via=direct$/);
+    await expect(page.locator('[data-direct-notice]')).toBeVisible({ timeout: 20000 });
+    await expect.poll(async () => (await readIdbRows(page, 'nodes')).length).toBeGreaterThanOrEqual(1);
+    const before = (await readIdbRows(page, 'nodes')).length;
+
+    // 回入口：走顶栏「入口」客户端跳转（整页打开 /entry 会被续学逻辑带回上次节点）
+    await page.getByRole('link', { name: '入口', exact: true }).click();
+    await expect(page).toHaveURL(/\/entry$/);
+    await fillTargetConfirm(page, '梯度下降');
+    const confirm = page.getByRole('region', { name: '确认直接学：梯度下降' });
+    await expect(confirm.getByText('已经学过这个知识点')).toBeVisible();
+    await expect(confirm.getByText('将新建知识点')).toHaveCount(0);
+    await confirm.getByRole('button', { name: '直接开始学' }).click();
+    await expect(page).toHaveURL(/\/node\/[^/]+\?via=direct$/);
+    await expect(page.locator('[data-direct-notice]')).toBeVisible({ timeout: 20000 });
+    expect((await readIdbRows(page, 'nodes')).length).toBe(before);
+  });
+
+  test('选归属方向「机器学习」：知识树里是新节点挂在它下面（父边连通）', async ({ page }) => {
+    await page.goto('/entry');
+    await seedDirectionNode(page, 'ml-root', '机器学习');
+    await page.reload();
+
+    await openTargetConfirm(page, '梯度下降');
+    const confirm = page.getByRole('region', { name: '确认直接学：梯度下降' });
+    const parentSelect = page.locator('#target-parent-select');
+    await expect(parentSelect.locator('option', { hasText: '机器学习' })).toHaveCount(1);
+    await parentSelect.selectOption({ label: '机器学习' });
+    await expect(parentSelect).toHaveValue('ml-root');
+    await confirm.getByRole('button', { name: '直接开始学' }).click();
+    await expect(page).toHaveURL(/\/node\/[^/]+\?via=direct$/);
+    await expect(page.locator('[data-direct-notice]')).toBeVisible({ timeout: 20000 });
+
+    // 落库：梯度下降 parentIds 含 ml-root，且有一条 type=parent 的边
+    await expect.poll(async () => {
+      const nodes = await readIdbRows(page, 'nodes');
+      const grad = nodes.find((n) => n.label === '梯度下降');
+      return Array.isArray(grad?.parentIds) && (grad?.parentIds as string[]).includes('ml-root') ? 1 : 0;
+    }).toBe(1);
+    const gradId = String((await readIdbRows(page, 'nodes')).find((n) => n.label === '梯度下降')?.id);
+    await expect.poll(async () => {
+      const edges = await readIdbRows(page, 'edges');
+      return edges.filter((e) => e.type === 'parent' && e.from === 'ml-root' && e.to === gradId).length;
+    }).toBeGreaterThanOrEqual(1);
+
+    await page.getByRole('link', { name: '知识树' }).click();
+    await expect(page.locator('.react-flow__node').filter({ hasText: '梯度下降' }).first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('.react-flow__node').filter({ hasText: '机器学习' }).first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('.react-flow__edge').first()).toBeVisible({ timeout: 15000 });
+  });
+
+  test('向导第 1 步选方向 → footer「直接学这个方向」→ 直达内容页（不经过 /quiz）', async ({ page }) => {
+    const visited: string[] = [];
+    page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) visited.push(frame.url()); });
+
+    await page.goto('/entry');
+    await page.getByRole('button', { name: '计算机', exact: true }).click();
+    await page.getByRole('button', { name: '确认选这个方向' }).click();
+    const directButton = page.getByRole('button', { name: '直接学这个方向' });
+    await expect(directButton).toBeVisible();
+    await directButton.click();
+
+    const confirm = page.getByRole('region', { name: '确认直接学：计算机' });
+    await expect(confirm).toBeVisible();
+    await expect(confirm.getByText('将新建方向「计算机」')).toBeVisible();
+    await confirm.getByRole('button', { name: '直接开始学' }).click();
+    await expect(page).toHaveURL(/\/node\/[^/]+\?via=direct$/);
+    await expect(page.locator('[data-direct-notice]')).toBeVisible({ timeout: 20000 });
+    await expect(page.locator('main h1').first()).toContainText('计算机', { timeout: 20000 });
+    expect(visited.some((url) => url.includes('/quiz'))).toBe(false);
+  });
+
+  test('「先诊断边界」→ /quiz?…entry=direct，基准方向正确', async ({ page }) => {
+    await openTargetConfirm(page, '梯度下降');
+    await page.getByRole('region', { name: '确认直接学：梯度下降' }).getByRole('button', { name: '先诊断边界' }).click();
+    await expect(page).toHaveURL(/\/quiz\?/);
+    const url = new URL(page.url());
+    expect(url.searchParams.get('direction')).toBe('梯度下降');
+    expect(url.searchParams.get('entry')).toBe('direct');
+    expect(url.searchParams.get('path')).toBe('梯度下降');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('自适应小测量');
+    await expect(page.getByText('直选路径').first()).toBeVisible();
+    await expect(page.getByText('方向「梯度下降」')).toBeVisible();
+  });
+
+  test('设置关掉「入口显示定向直达」：定向卡与 footer 按钮消失，A/B 向导仍走得通', async ({ page }) => {
+    await gotoSettingsTab(page, 'learn');
+    const toggle = page.getByRole('switch', { name: '入口显示定向直达' });
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    await page.goto('/entry');
+    await expect(page.locator('[data-target-picker]')).toHaveCount(0);
+    await page.getByRole('button', { name: '计算机', exact: true }).click();
+    await page.getByRole('button', { name: '确认选这个方向' }).click();
+    await expect(page.getByRole('button', { name: '直接学这个方向' })).toHaveCount(0);
+    await page.getByRole('button', { name: /下一步/ }).click();
+    await expect(page.getByText('基准方向：')).toBeVisible();
+    await expect(page.getByRole('button', { name: '直接开始小测' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '进入自述确认' })).toBeVisible();
+  });
+
+  test('键盘：/ 聚焦、Esc 关浮层、ArrowDown + Enter 选中新建项', async ({ page }) => {
+    await page.goto('/entry');
+    const input = page.getByRole('combobox', { name: '定向直达：输入方向或知识点' });
+    // 等入口页 chunk 挂载完（← / 的监听在 TargetPicker 挂载后才生效）
+    await expect(input).toBeVisible();
+    await page.keyboard.press('/');
+    await expect(input).toBeFocused();
+
+    await input.fill('计算');
+    const listbox = page.getByRole('listbox', { name: '定向直达联想' });
+    await expect(listbox).toBeVisible();
+    // 方向池命中「计算机」「统计学」（都含「计」）+ 新建「计算」；新建项永远排最后
+    await expect(listbox.getByRole('option')).toHaveCount(3);
+    const newOption = listbox.getByRole('option').filter({ hasText: '按新知识点学「计算」' });
+    await expect(newOption).toBeVisible();
+    const newIndex = (await listbox.getByRole('option').allInnerTexts()).findIndex((text) => text.includes('按新知识点学「计算」'));
+    expect(newIndex).toBe(2);
+
+    // Esc 只关浮层，不导航、不丢输入
+    await page.keyboard.press('Escape');
+    await expect(listbox).toHaveCount(0);
+    await expect(page).toHaveURL(/\/entry$/);
+    await expect(input).toHaveValue('计算');
+
+    // ArrowDown 逐条把高亮移到新建项 → Enter 选中进确认门
+    for (let i = 0; i < newIndex; i += 1) await input.press('ArrowDown');
+    await expect(listbox).toBeVisible();
+    await expect(input).toHaveAttribute('aria-activedescendant', new RegExp('-opt-' + newIndex + '$'));
+    await input.press('Enter');
+    const confirm = page.getByRole('region', { name: '确认直接学：计算' });
+    await expect(confirm).toBeVisible();
+    await expect(confirm.getByText('将新建知识点「计算」')).toBeVisible();
+  });
+});

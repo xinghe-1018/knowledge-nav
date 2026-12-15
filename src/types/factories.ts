@@ -109,6 +109,7 @@ export function toExportedSettings(settings: Settings): ExportedSettings {
     confidenceMode: settings.confidenceMode,
     eloK: settings.eloK,
     eloKItem: settings.eloKItem,
+    entryDirectEnabled: settings.entryDirectEnabled,
   };
 }
 

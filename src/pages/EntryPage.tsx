@@ -11,7 +11,23 @@ import { MasteryDot } from '@/components/ui/MasteryDot';
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/StateViews';
 import { useTask } from '@/lib/useTask';
 import { findLastLearningPoint } from '@/services/lastLearningPoint';
-import { DEMO_SELF_REPORT, DIRECTION_BATCH_COUNT, directionBatch } from '@/lib/demo';
+import { DEMO_SELF_REPORT, DIRECTION_BATCH_COUNT, DIRECTION_POOL, directionBatch } from '@/lib/demo';
+import { FloatingDetailWindow, type FloatingDetailSpec } from '@/components/floating/FloatingDetailWindow';
+import { TargetPicker } from '@/components/entry/TargetPicker';
+import { TargetConfirm } from '@/components/entry/TargetConfirm';
+import { resolveConceptNodeWithAliases } from '@/services/identity';
+import { openTermDetail } from '@/services/viewNavigator';
+import {
+  findExistingTarget,
+  inferTargetKind,
+  openTarget,
+  parentTokenForLabel,
+  readTargetParent,
+  TARGET_PARENT_POOL_PREFIX,
+  writeTargetParent,
+  type TargetKind,
+  type TargetSuggestion,
+} from '@/services/targetEntry';
 import { entryRefreshShortcut, generateSubDirections } from '@/services/directionEngine';
 import type { SubDirectionBatch } from '@/services/directionEngine';
 import { LlmError } from '@/services/llm';
@@ -234,6 +250,15 @@ export function EntryPage() {
   const [pending, setPending] = useState<{ label: string; kind: 'top' | 'sub' | 'custom' } | null>(null);
   const [report, setReport] = useState('');
 
+  // ── M13 定向直达（OUTLINE-M13）──
+  const entryDirectEnabled = useSettingsStore((s) => s.entryDirectEnabled);
+  /** 确认门状态：只读判断「学过没有」在 TargetConfirm；落库在 confirmTarget → openTarget。 */
+  const [targetPending, setTargetPending] = useState<{ label: string; kind: TargetKind; parentNodeId: string } | null>(null);
+  const [targetBusy, setTargetBusy] = useState(false);
+  const [targetError, setTargetError] = useState<string | null>(null);
+  /** 定向直达里点术语联想 → 简介悬浮窗（不建节点、不压栈）。 */
+  const [termSpec, setTermSpec] = useState<FloatingDetailSpec | null>(null);
+
   const direction = path.length ? path[path.length - 1] : '';
   const q = encodeURIComponent(direction);
   const pathQ = encodeURIComponent(path.join('/'));
@@ -350,6 +375,117 @@ export function EntryPage() {
   const lastNode = lastVisited === null ? undefined : nodes[lastVisited.nodeId];
   const lastState = lastVisited === null ? undefined : states[lastVisited.nodeId];
 
+  // ── M13 定向直达：确认门 → openTarget → /node/:id?via=direct ──
+  /**
+   * 归属方向默认值（D7）：① 向导已选路径的末节点（存在用节点 id，否则用方向池前缀，确认时再建）
+   * → ② 上次定向选过的归属（localStorage kn:target-parent）→ ③ 不指定。
+   */
+  const resolveDefaultParent = useCallback((): string => {
+    if (path.length > 0) return parentTokenForLabel(path[path.length - 1]!, nodes);
+    const saved = readTargetParent();
+    if (saved.length === 0) return '';
+    if (saved.startsWith(TARGET_PARENT_POOL_PREFIX)) return saved;
+    return nodes[saved] !== undefined ? saved : '';
+  }, [path, nodes]);
+
+  const openTargetConfirm = (label: string, kind: TargetKind) => {
+    setTargetError(null);
+    setTargetPending({ label, kind, parentNodeId: resolveDefaultParent() });
+  };
+
+  /** 选中一条联想：术语只开简介窗（D8，不建节点）；方向/知识点进确认门。 */
+  const handlePickTarget = (suggestion: TargetSuggestion) => {
+    if (suggestion.kind === 'term') {
+      setTermSpec({
+        kind: 'term',
+        termKey: suggestion.termKey ?? suggestion.label,
+        label: suggestion.label,
+        context: '知识导航',
+        tab: 'brief',
+      });
+      return;
+    }
+    openTargetConfirm(suggestion.label, suggestion.kind === 'direction' ? 'direction' : 'concept');
+  };
+
+  /** M13.4：第 1 步 footer 的「直接学这个方向」旁路（继承已选路径与上一级归属）。 */
+  const openDirectionDirect = () => {
+    if (path.length === 0) return;
+    const last = path[path.length - 1]!;
+    const existing = findExistingTarget(last, nodes);
+    const kind: TargetKind = existing === undefined
+      ? 'direction'
+      : existing.kind === 'direction' ? 'direction' : 'concept';
+    const parentNodeId = path.length > 1 ? parentTokenForLabel(path[path.length - 2]!, nodes) : '';
+    setTargetError(null);
+    setTargetPending({ label: last, kind, parentNodeId });
+  };
+
+  const cancelTarget = () => {
+    setTargetPending(null);
+    setTargetError(null);
+  };
+
+  /** 确认门 · 直接开始学：池里的归属方向先落成节点，再 openTarget；成功后带 ?via=direct 进内容页。 */
+  const confirmTarget = async () => {
+    if (targetPending === null || targetBusy) return;
+    setTargetBusy(true);
+    setTargetError(null);
+    try {
+      const token = targetPending.parentNodeId;
+      let parentNodeId: string | undefined;
+      if (token.length > 0) {
+        if (token.startsWith(TARGET_PARENT_POOL_PREFIX)) {
+          const parentLabel = token.slice(TARGET_PARENT_POOL_PREFIX.length);
+          const parent = await resolveConceptNodeWithAliases({ label: parentLabel, granularity: 0 });
+          parentNodeId = parent.nodeId;
+        } else if (nodes[token] !== undefined) {
+          parentNodeId = token;
+        }
+      }
+      const result = await openTarget({
+        label: targetPending.label,
+        kind: targetPending.kind,
+        ...(parentNodeId === undefined ? {} : { parentNodeId }),
+      });
+      if (token.length > 0) writeTargetParent(token);
+      setTargetPending(null);
+      navigate('/node/' + encodeURIComponent(result.nodeId) + '?via=direct');
+    } catch (caught) {
+      setTargetError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setTargetBusy(false);
+    }
+  };
+
+  /**
+   * 确认门 · 先诊断边界：知识点以归属方向为基准，方向就以自己为基准；无归属用 label 自身。
+   * URL 复用 goDirectQuiz 的口径（direction / entry=direct / path）。
+   */
+  const diagnoseTarget = () => {
+    if (targetPending === null) return;
+    const token = targetPending.parentNodeId;
+    let base: string;
+    if (targetPending.kind === 'direction') {
+      base = targetPending.label;
+    } else if (token.length > 0) {
+      base = token.startsWith(TARGET_PARENT_POOL_PREFIX)
+        ? token.slice(TARGET_PARENT_POOL_PREFIX.length)
+        : (nodes[token]?.label ?? targetPending.label);
+    } else {
+      base = targetPending.label;
+    }
+    const q = encodeURIComponent(base);
+    navigate('/quiz?direction=' + q + '&entry=direct&path=' + q);
+  };
+
+  // 确认门出现时滚进视口（从 footer「直接学这个方向」打开时它在上面，避免用户找不到）。
+  const hasTargetPending = targetPending !== null;
+  useEffect(() => {
+    if (!hasTargetPending) return;
+    document.querySelector('[data-target-confirm]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [hasTargetPending]);
+
   // 详情门：点胶囊只开详情，确认后才写路径（认知状态仍只在测量/标记时写）
   const pickTop = (d: string) => { setPending({ label: d, kind: 'top' }); };
   const pickSub = (label: string) => { setPending({ label, kind: 'sub' }); };
@@ -391,6 +527,30 @@ export function EntryPage() {
           ))}
         </div>
       </Card>
+
+      {/* M13 定向直达（D2）：顶部紧凑卡——只选一个方向 / 直接学一个固定知识点；不选它就照原向导走。 */}
+      {entryDirectEnabled ? (
+        <TargetPicker
+          onPick={handlePickTarget}
+          onDirect={(label) => openTargetConfirm(label, inferTargetKind(label, nodes, DIRECTION_POOL))}
+        />
+      ) : null}
+
+      {/* M13 确认门（D4）：复用判断 / 新建确认 / 粒度 / 归属 / 先诊断边界。 */}
+      {entryDirectEnabled && targetPending !== null ? (
+        <TargetConfirm
+          label={targetPending.label}
+          kind={targetPending.kind}
+          parentNodeId={targetPending.parentNodeId}
+          onKindChange={(kind) => setTargetPending((prev) => (prev === null ? prev : { ...prev, kind }))}
+          onParentChange={(parentNodeId) => setTargetPending((prev) => (prev === null ? prev : { ...prev, parentNodeId }))}
+          onConfirm={() => { void confirmTarget(); }}
+          onDiagnose={diagnoseTarget}
+          onCancel={cancelTarget}
+          busy={targetBusy}
+          error={targetError}
+        />
+      ) : null}
 
       <WizardSteps step={step} onBack={() => setStep(1)} />
 
@@ -479,10 +639,26 @@ export function EntryPage() {
             <span className="text-sm text-muted">
               {direction ? <>已选到 <span className="font-medium text-ink">{path.join(' / ')}</span></> : '尚未选择方向'}
             </span>
-            <Button variant="primary" icon={<Icon name="chevron-right" size={16} />} onClick={() => setStep(2)} disabled={!direction}>
-              下一步 · 诊断知识边界
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* M13.4：不想细分也不想先测？继承已选路径直接学这个方向（跳过小测仍保留补测入口，H16）。 */}
+              {entryDirectEnabled && direction ? (
+                <Button
+                  variant="secondary"
+                  icon={<Icon name="signpost" size={15} />}
+                  onClick={openDirectionDirect}
+                  title="跳过小测，直接学这个方向（之后仍可补一次边界诊断）"
+                >
+                  直接学这个方向
+                </Button>
+              ) : null}
+              <Button variant="primary" icon={<Icon name="chevron-right" size={16} />} onClick={() => setStep(2)} disabled={!direction}>
+                下一步 · 诊断知识边界
+              </Button>
+            </div>
           </div>
+          {entryDirectEnabled && direction ? (
+            <p className="mt-2 text-right text-xs text-muted">不想细分也不想先测？点「直接学这个方向」跳过小测，进内容页后仍可补一次边界诊断。</p>
+          ) : null}
         </Card>
       ) : (
         <Card className="flex flex-col">
@@ -571,6 +747,30 @@ export function EntryPage() {
           </Button>
         </Card>
       </div>
+
+      {/* 定向直达里点术语联想 → 简介悬浮窗（不建节点、不压栈；详解/在新页打开走 /term）。 */}
+      {termSpec !== null ? (
+        <FloatingDetailWindow
+          spec={termSpec}
+          stackIndex={0}
+          onClose={() => setTermSpec(null)}
+          onOpenPage={(spec) => {
+            setTermSpec(null);
+            if (spec.kind === 'term') {
+              openTermDetail(spec.termKey, spec.termKey);
+              navigate('/term/' + encodeURIComponent(spec.termKey));
+            } else {
+              navigate('/node/' + encodeURIComponent(spec.nodeId));
+            }
+          }}
+          onOpenTerm={(key, context) => setTermSpec({ kind: 'term', termKey: key, label: key, context, tab: 'brief' })}
+          onOpenConcept={(_canonicalKey, label) => {
+            void resolveConceptNodeWithAliases({ label, granularity: 2 }).then((result) => {
+              setTermSpec({ kind: 'concept', nodeId: result.nodeId, label });
+            });
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -122,6 +122,11 @@ export function NodePage() {
   /** M7.1：未知节点页「仍然学这个关键词」的忙碌与失败提示。 */
   const [unknownBusy, setUnknownBusy] = useState(false);
   const [unknownError, setUnknownError] = useState<string | null>(null);
+  /** M13.6：定向直达（?via=direct）进内容页时给一条「还没做边界诊断」提示 + 补测入口（不写证据、不改掌握度、不落库）。 */
+  const [searchParams] = useSearchParams();
+  const viaDirect = searchParams.get('via') === 'direct';
+  const [directNoticeDismissed, setDirectNoticeDismissed] = useState(false);
+  useEffect(() => { setDirectNoticeDismissed(false); }, [nodeId]);
   const bookmarks = useBookmarkStore((s) => s.bookmarks);
   const bookmarkPending = pendingCount(bookmarks);
 
@@ -469,6 +474,25 @@ export function NodePage() {
   // 流式阶段：既有旧正文（重新生成）时也优先显示正在写的新正文，避免两张正文同时在场
   const streamingNow = contentLoading && streaming.length > 0;
 
+  // M13.6：补测基准方向 = 学科根（没有就用节点自身 label）；path = 父链 label（EntryPage 同款 / 编码）。
+  const directBaseLabel = subjectLabels[0] ?? node.label;
+  const directParentLabels: string[] = [];
+  {
+    let cursor = node.parentIds[0];
+    const seen = new Set<string>([node.id]);
+    while (cursor !== undefined && !seen.has(cursor)) {
+      seen.add(cursor);
+      const parent = nodes[cursor];
+      if (parent === undefined) break;
+      directParentLabels.unshift(parent.label);
+      cursor = parent.parentIds[0];
+    }
+  }
+  const directPath = directParentLabels.length > 0 ? directParentLabels.join(' / ') : directBaseLabel;
+  const goDiagnoseFromDirect = () => {
+    navigate('/quiz?direction=' + encodeURIComponent(directBaseLabel) + '&entry=direct&path=' + encodeURIComponent(directPath));
+  };
+
   // 标题区在「生成中 / 完成后」共用：完成后不要因为标题、徽章插进来而把正文整体往下推（m07797）
   const currentBookmarked = isBookmarked(bookmarks, node.canonicalKey);
   const nodeHeading = (
@@ -612,6 +636,26 @@ export function NodePage() {
             ) : null}
             {nodeHeading}
 
+            {/* M13.6 定向直达提示条：跳过小测直接进内容页时如实告诉用户，并保留补测入口（H16）。 */}
+            {viaDirect && !directNoticeDismissed ? (
+              <div
+                className="mb-4 mt-3 flex flex-wrap items-center gap-2 rounded-lg border-2 border-teal/30 bg-teal-soft px-3 py-2 text-sm text-ink"
+                role="status"
+                data-direct-notice
+              >
+                <Icon name="signpost" size={16} className="shrink-0 text-teal" />
+                <span className="min-w-0 flex-1 leading-6">
+                  <span className="font-semibold text-teal">定向直达</span>
+                  {' · '}你直接选了「{node.label}」，还没做边界诊断。
+                </span>
+                <Button size="sm" variant="primary" icon={<Icon name="gauge" size={14} />} onClick={goDiagnoseFromDirect}>
+                  补一次边界诊断
+                </Button>
+                <Button size="sm" variant="ghost" icon={<Icon name="x" size={14} />} onClick={() => setDirectNoticeDismissed(true)}>
+                  知道了
+                </Button>
+              </div>
+            ) : null}
 
             {content?.disputed ? (
               <div className="mb-4 mt-3 flex items-center gap-2 rounded-md border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-warning">

@@ -463,6 +463,9 @@ export const zSettings = z.object({
   /* ---- M8.3 检查更新 ---- */
   /** 启动时自动检查更新（默认关，用户开了才查）。 */
   updateAutoCheck: z.boolean().default(false),
+  /* ---- M13 定向直达（OUTLINE-M13 §M13.5）---- */
+  /** 入口是否显示「定向直达」卡片与「直接学这个方向」按钮（默认开；关掉就只按向导学）。 */
+  entryDirectEnabled: z.boolean().default(true),
 });
 export type Settings = z.infer<typeof zSettings>;
 
@@ -497,6 +500,8 @@ export const zExportedSettings = z.strictObject({
   showAssistantBall: z.boolean().optional(),
   /** M8.3 启动自动检查更新（同样 optional，理由同上）。 */
   updateAutoCheck: z.boolean().optional(),
+  /** M13 入口显示定向直达（optional，理由同上：旧导出没有这个键，给 default 会破坏 checksum）。 */
+  entryDirectEnabled: z.boolean().optional(),
 });
 export type ExportedSettings = z.infer<typeof zExportedSettings>;
 

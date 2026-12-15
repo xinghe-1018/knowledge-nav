@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   assistantApiKey: '',
   showAssistantBall: true,
   updateAutoCheck: false,
+  entryDirectEnabled: true,
 };
 
 export interface SettingsState extends Settings {
@@ -55,6 +56,7 @@ function pickSettings(state: SettingsState): Settings {
     assistantApiKey: state.assistantApiKey,
     showAssistantBall: state.showAssistantBall,
     updateAutoCheck: state.updateAutoCheck,
+    entryDirectEnabled: state.entryDirectEnabled,
   };
 }
 
