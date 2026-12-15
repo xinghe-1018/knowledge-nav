@@ -599,7 +599,6 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
     await page.getByLabel('选择导入文件').setInputFiles(filePath);
     await expect(page.getByRole('dialog', { name: '导入确认' })).toBeVisible();
     await expect(page.getByText(/校验通过（schema \/ 版本 \/ checksum）/)).toBeVisible();
-    await expect(page.getByText(/不改你的设置（模型、主题、参数都保持本机现状）/)).toBeVisible();
     await page.getByRole('button', { name: '合并导入' }).click();
     await expect(page.getByText(/已合并：新增/)).toBeVisible();
   });
@@ -1810,10 +1809,9 @@ test.describe('书签：想学清单与回到收藏处（m09891）', () => {
     expect(await page.locator('.react-flow__node').count()).toBe(beforeCount);
   });
 
-  test('移除书签可撤销；空态教用户怎么收藏', async ({ page }) => {
+  test('移除书签可撤销', async ({ page }) => {
     await page.goto('/bookmarks');
     await expect(page.getByText('书签还是空的')).toBeVisible();
-    await expect(page.getByText(/Shift\+1/).first()).toBeVisible();
 
     await openFirstNode(page);
     const labels = await candidateLabels(page);

@@ -453,7 +453,7 @@ export function NodePage() {
         <EmptyState
           icon="search"
           title="没有找到这个节点"
-          description={'节点「' + routeKey + '」不在当前工作副本里。也可以直接把这个关键词当成新起点——只建这一个点，不会污染已有谱系。'}
+          description={'节点「' + routeKey + '」不在当前工作副本里'}
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Button variant="primary" loading={unknownBusy} onClick={() => void startUnknownKeyword()}>仍然学这个关键词</Button>
@@ -611,7 +611,6 @@ export function NodePage() {
         <ErrorState
           description={contentError}
           onRetry={() => void loadContent(true)}
-          hint={mockMode ? 'mock 模式下不应失败；可重试或检查 llm 网关。' : '检查 Base URL / API Key 或稍后重试。'}
           extra={
             mockMode ? undefined : (
               <Button size="sm" variant="ghost" icon={<Icon name="settings" size={14} />} onClick={() => navigate('/settings')}>
@@ -694,7 +693,7 @@ export function NodePage() {
             <section className="mt-8 border-t border-line pt-5">
               <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink"><Icon name="book" size={15} className="text-muted" />来源</h2>
               {content.sources.length === 0 ? (
-                <p className="text-sm text-muted">这次生成没有给出可列出的来源——把它当线索，不当结论。</p>
+                <p className="text-sm text-muted">暂无来源</p>
               ) : (
                 <ul className="space-y-2">
                   {content.sources.map((s, i) => (
@@ -762,17 +761,12 @@ export function NodePage() {
                 刷新 <kbd className="ml-1 rounded border border-line px-1 text-[10px] text-muted">R</kbd>
               </Button>
             </div>
-            {items.length > 0 ? (
-              <p className="mb-2 text-[11px] leading-4 text-muted">
-                一次只能进一个？点卡片右侧的书签图标（或 <kbd className="rounded border border-line px-1 text-[10px]">Shift</kbd>+<kbd className="rounded border border-line px-1 text-[10px]">1…{Math.min(9, items.length)}</kbd>）先存起来，学完从书签回这一页接着挑。
-              </p>
-            ) : null}
             {candidatesLoading && batch === null ? (
               <div className="space-y-3">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-[72px] animate-pulse-soft rounded-lg bg-sunken" />)}</div>
             ) : candidatesError ? (
               <ErrorState description={candidatesError} onRetry={refreshCandidates} />
             ) : items.length === 0 ? (
-              <EmptyState icon="compass" title="这批没刷出合适的候选" description="按 R 换一批，或去知识树看看已经点亮的节点。" action={<Button size="sm" variant="secondary" onClick={refreshCandidates}>刷新</Button>} />
+              <EmptyState icon="compass" title="这批没刷出合适的候选" action={<Button size="sm" variant="secondary" onClick={refreshCandidates}>刷新</Button>} />
             ) : (
               <div key={batch?.id ?? 'none'} className="kn-crossfade space-y-3">
                 {items.map((item, i) => {

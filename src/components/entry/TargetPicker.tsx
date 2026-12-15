@@ -239,11 +239,7 @@ export function TargetPicker({ onPick, onDirect, disabled = false }: TargetPicke
           <Icon name="signpost" size={16} className="text-teal" />
           定向直达
         </h2>
-        <span className="text-[11px] text-muted">联想全在本地，不花 token</span>
       </div>
-      <p className="mt-1 text-sm text-muted">
-        已经知道要学什么？直接点名一个方向或知识点——跳过小测，学完想补测随时补。
-      </p>
       <div ref={setRootEl} className="relative mt-3 flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1 basis-64">
           <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
@@ -283,7 +279,7 @@ export function TargetPicker({ onPick, onDirect, disabled = false }: TargetPicke
             >
               {suggestions.length === 0 ? (
                 <li className="px-3 py-2.5 text-sm text-muted">
-                  没有匹配。至少输入 2 个字就能新建一个{query.trim().length < 2 ? '（现在还太短）' : ''}；纯符号不算数。
+                  没有匹配{query.trim().length < 2 ? '（至少 2 个字）' : ''}
                 </li>
               ) : (
                 suggestions.map((suggestion, index) => {

@@ -635,7 +635,6 @@ export function TreePage() {
         <EmptyState
           icon="network"
           title="知识树还是空的"
-          description="从入口选一个方向、完成一次小测量，或直接打开一个节点，树就会长出来。"
           action={<Button variant="primary" icon={<Icon name="compass" size={15} />} onClick={() => navigate('/entry')}>去入口开始</Button>}
         />
       ) : (
@@ -658,7 +657,7 @@ export function TreePage() {
           <Card flush className="mb-4 flex flex-wrap items-center gap-3 p-3">
             <div className="relative min-w-52 flex-1">
               <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-              <TextInput className="h-9 pl-9" placeholder="搜索节点（fuse.js 模糊匹配）" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="搜索节点" />
+              <TextInput className="h-9 pl-9" placeholder="搜索节点" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="搜索节点" />
             </div>
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="谱系过滤">
               {FILTERS.map((f) => (

@@ -334,9 +334,6 @@ export function AssistantWindow() {
               <Icon name="message" size={20} />
             </span>
             <p className="mt-2 text-sm font-medium text-ink">问我关于这一页的任何问题</p>
-            <p className="mt-1 text-[11px] leading-relaxed text-muted">
-              回答会带上当前页的标题、正文要点与父路径；拿不准的部分会标出来让你核实。
-            </p>
             <div className="mt-3 flex flex-wrap justify-center gap-1.5">
               <Chip onClick={() => void ask('用一句话解释这一页的核心概念。')}>这一页在讲什么</Chip>
               <Chip onClick={() => void ask('给我一个最小可验证的例子。')}>举个例子</Chip>
@@ -375,7 +372,6 @@ export function AssistantWindow() {
                       onRetry={() => {
                         void retry(message.id);
                       }}
-                      hint="如果是模型或网络问题，先确认设置里的模型与 key；改完再重试。"
                       extra={
                         <Button
                           size="sm"

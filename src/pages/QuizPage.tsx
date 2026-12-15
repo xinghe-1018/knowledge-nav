@@ -284,7 +284,7 @@ export function QuizPage() {
               <Button size="sm" variant="ghost" className="ml-auto" icon={<Icon name="chest" size={14} />} onClick={() => navigate('/mistakes')}>去错题本</Button>
             </div>
             {errors.length === 0 ? (
-              <p className="text-sm text-muted">这次没栽跟头：没有答错或标记不会的题。</p>
+              <p className="text-sm text-muted">没有错题</p>
             ) : (
               <ul className="space-y-3">
                 {errors.map((e) => (
@@ -333,7 +333,6 @@ export function QuizPage() {
         <EmptyState
           icon="gauge"
           title="题量不足"
-          description="边界报告需要至少 3 道题的证据。重新测量一次，或直接进入知识树按自己的感觉探索。"
           action={
             <div className="flex gap-2">
               <Button variant="primary" icon={<Icon name="refresh" size={15} />} onClick={() => navigate('/quiz?direction=' + encodeURIComponent(direction) + '&entry=' + entry, { replace: true })}>重新测量</Button>
@@ -351,7 +350,7 @@ export function QuizPage() {
       <PageHeader
         eyebrow="第 2 步 · 测量"
         title="自适应小测量"
-        subtitle={'方向「' + (pathParam ? pathParam.split('/').join(' / ') : direction) + '」· ' + (entry === 'direct' ? '直选路径' : '自述路径') + '。答对加难度、答错降难度或补前置；最多 ' + maxQuestions + ' 题，≥' + MIN_REPORT_QUESTIONS + ' 题就能提前交卷看报告。'}
+        subtitle={'方向「' + (pathParam ? pathParam.split('/').join(' / ') : direction) + '」· ' + (entry === 'direct' ? '直选路径' : '自述路径')}
         actions={<Button variant="ghost" icon={<Icon name="arrow-left" size={15} />} onClick={() => navigate(entry === 'direct' ? '/entry' : '/onboarding?direction=' + encodeURIComponent(direction) + '&path=' + encodeURIComponent(pathParam))}>返回</Button>}
       />
 
@@ -366,7 +365,7 @@ export function QuizPage() {
         </Button>
       </Card>
 
-      {startError ? <ErrorState title="无法开始测量" description={startError} onRetry={() => navigate('/entry')} hint="请从入口重新选择方向。" /> : null}
+      {startError ? <ErrorState title="无法开始测量" description={startError} onRetry={() => navigate('/entry')} /> : null}
       {loadError ? <div className="mb-4"><ErrorState description={loadError} onRetry={() => void loadNext()} /></div> : null}
       {busy && item === null && startError === null ? <LoadingState label="正在出题（T3 自适应难度）…" /> : null}
 
@@ -466,7 +465,6 @@ export function QuizPage() {
         <EmptyState
           icon="gauge"
           title="暂无题目"
-          description="出题失败或测量已结束。可以重试，或回入口重新开始。"
           action={<Button variant="primary" icon={<Icon name="refresh" size={15} />} onClick={() => void loadNext()}>重试</Button>}
         />
       ) : null}

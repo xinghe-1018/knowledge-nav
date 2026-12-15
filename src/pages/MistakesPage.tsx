@@ -46,7 +46,6 @@ export function MistakesPage() {
       <PageHeader
         eyebrow="复盘"
         title="错题本"
-        subtitle={'本机已保存 ' + bank.all.length + ' 道题（测量会话持久化）；错题 ' + bank.errors.length + ' 道。在这里重练不烧 token、不写学习记录。'}
         actions={<Button variant="ghost" icon={<Icon name="signpost" size={15} />} onClick={() => navigate('/entry')}>回入口</Button>}
       />
       <div className="mb-4 flex flex-wrap gap-2">
@@ -57,7 +56,6 @@ export function MistakesPage() {
         <EmptyState
           icon="chest"
           title={tab === 'errors' ? '还没有错题' : '题库还是空的'}
-          description="去入口测一轮，出过的题会自动存进本机；答错或标记不会的会进错题本。"
           action={<Button variant="primary" onClick={() => navigate('/entry')}>去测量</Button>}
         />
       ) : (

@@ -87,7 +87,7 @@ export function GenealogyDrawer({ open, onClose, nodeId }: { open: boolean; onCl
           <section>
             <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted">学习记录</p>
             {record.total === 0 ? (
-              <p className="text-sm text-muted">还没有学习记录——打开知识点、做小测或标记掌握后，这里会出现。</p>
+              <p className="text-sm text-muted">还没有学习记录</p>
             ) : (
               <>
                 <div className="flex flex-wrap gap-1.5">

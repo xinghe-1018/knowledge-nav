@@ -57,10 +57,7 @@ export function AboutCard() {
 
   return (
     <Card>
-      <h2 className="mb-1 flex items-center gap-2 text-base font-semibold"><Icon name="info" size={16} className="text-accent" />关于</h2>
-      <p className="mb-4 text-sm leading-6 text-muted">
-        knowledge-nav 是本机运行的知识导航小工具：数据只存在这个浏览器里，模型 key 也只存在本机。升级只换程序，不动你的学习数据。
-      </p>
+      <h2 className="mb-4 flex items-center gap-2 text-base font-semibold"><Icon name="info" size={16} className="text-accent" />关于</h2>
 
       <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-sunken/60 px-3 py-2.5">
         <span className="text-sm font-medium text-ink">当前版本 v{APP_VERSION}</span>
@@ -77,9 +74,6 @@ export function AboutCard() {
           <Toggle checked={settings.updateAutoCheck} onChange={(next) => set({ updateAutoCheck: next })} label="启动时自动检查更新" id="updateAutoCheck" />
         </div>
       </div>
-      <p className="mt-2 text-xs leading-5 text-muted">
-        自动检查默认关闭；打开后每次进入设置页会静默查一次（十分钟内不重复请求，失败不弹提示）。
-      </p>
       {error !== null ? <p className="mt-2 rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">{error}</p> : null}
 
       {result === null ? null : result.status === 'latest' ? (
@@ -134,7 +128,6 @@ export function AboutCard() {
             >
               打开 Release 页
             </a>
-            <span className="text-xs text-muted">不会自动下载或安装，你自己决定什么时候换。</span>
           </div>
         </div>
       ) : result.status === 'error' ? (
@@ -144,9 +137,6 @@ export function AboutCard() {
         </div>
       ) : null}
 
-      <p className="mt-4 text-xs leading-5 text-muted">
-        检查更新只向 GitHub / npm 发一个公开版本查询，不带任何用户数据；网页版与桌面版各看自己的来源（桌面看 Release 安装包，网页看 npm 版本）。
-      </p>
     </Card>
   );
 }

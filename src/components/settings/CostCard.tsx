@@ -3,7 +3,6 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { useCognitionStore } from '@/stores/cognitionStore';
-import { useSettingsStore } from '@/stores/settingsStore';
 import { costLedger } from '@/services/llm/cost';
 import { llmCache } from '@/services/llm/cache';
 import { exportFileName } from '@/services/persistence/exportImport';
@@ -15,7 +14,6 @@ import { describeSave, fmt } from './shared';
  * + 生成缓存管理 + 导出已生成内容。逻辑与旧设置页「成本」卡一致。
  */
 export function CostCard() {
-  const settings = useSettingsStore();
   const nodes = useCognitionStore((s) => s.nodes);
   const [entries, setEntries] = useState(() => costLedger.list());
   const [cacheCount, setCacheCount] = useState(() => llmCache.size());
@@ -31,15 +29,12 @@ export function CostCard() {
   const used = totals.promptTokens + totals.completionTokens;
   const hitRate = totals.calls > 0 ? Math.round((totals.cacheHits / totals.calls) * 100) : 0;
   const tasks = [...new Set(entries.map((entry) => entry.task))].sort();
-  const cacheHint = settings.mockMode
-    ? '当前是 mock 模式：不写生成缓存（也不烧 token）；关掉 mock 改用真模型后，这里才会累计。'
-    : '命中就省掉这次调用、不烧 token；只想让某一个节点换新内容，用那个节点的「重新生成」即可，不必清缓存。换模型或改 Prompt 版本会自动换键，旧缓存不再命中。';
 
   const clearCache = () => {
     const before = llmCache.size();
     llmCache.clear();
     setCacheCount(0);
-    setCacheNote(before === 0 ? '缓存本来就是空的。' : '已清空 ' + before + ' 条生成缓存；已生成过的节点下次打开会重新生成（会消耗 token）。');
+    setCacheNote(before === 0 ? '缓存本来就是空的。' : '已清空 ' + before + ' 条生成缓存。');
   };
 
   /** 把已生成的内容（节点正文 + 术语/候选/题目缓存）导成一个 JSON，位置同数据 tab 的默认保存位置。 */
@@ -106,7 +101,7 @@ export function CostCard() {
             })}
           </tbody>
         </table>
-      ) : <p className="text-sm text-muted">尚无调用。浏览节点 / 测量会产生调用并记账。</p>}
+      ) : <p className="text-sm text-muted">尚无调用。</p>}
 
       <details className="mt-4 rounded-md border border-line bg-sunken/50 px-3 py-2.5">
         <summary className="cursor-pointer select-none text-sm font-medium text-ink-soft marker:text-accent">
@@ -136,7 +131,7 @@ export function CostCard() {
 
       <div className="mt-4 flex flex-wrap items-start justify-between gap-3 border-t border-line pt-3">
         <p className="min-w-0 flex-1 text-xs leading-5 text-muted">
-          生成缓存 <span className="font-semibold tabular-nums text-ink-soft">{cacheCount}</span> 条。{cacheHint}
+          生成缓存 <span className="font-semibold tabular-nums text-ink-soft">{cacheCount}</span> 条
         </p>
         <Button size="sm" variant="ghost" icon={<Icon name="trash" size={14} />} onClick={clearCache}>清空生成缓存</Button>
         <div className="basis-full flex flex-wrap items-center gap-2">

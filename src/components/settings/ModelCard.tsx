@@ -3,7 +3,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { Field, TextInput, Select, Toggle } from '@/components/ui/Field';
-import { PROVIDER_PRESETS, getProviderPreset, applyProviderPreset } from '@/lib/providers';
+import { PROVIDER_PRESETS, applyProviderPreset } from '@/lib/providers';
 import { getSettings } from '@/stores/settingsStore';
 import { llmGateway } from '@/services/llm/gateway';
 import { fetchModelList } from '@/services/llm/models';
@@ -60,21 +60,21 @@ export function ModelCard() {
     <Card>
       <h2 className="mb-4 flex items-center gap-2 text-base font-semibold"><Icon name="settings" size={16} className="text-accent" />模型</h2>
       <div className="space-y-4">
-        <Field label="厂商预设（OpenAI 兼容）" htmlFor="provider" hint={getProviderPreset(settings.provider).hint}>
+        <Field label="厂商预设（OpenAI 兼容）" htmlFor="provider">
           <Select id="provider" value={settings.provider} onChange={(e) => set(applyProviderPreset(e.target.value))}>
             {PROVIDER_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
           </Select>
         </Field>
-        <Field label="Base URL" htmlFor="baseUrl" hint="任何 OpenAI 兼容端点皆可（/v1 + chat/completions 协议）；mock 下也可先预填">
+        <Field label="Base URL" htmlFor="baseUrl">
           <TextInput id="baseUrl" value={settings.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} />
         </Field>
-        <Field label="API Key" htmlFor="apiKey" hint={settings.mockMode ? 'mock 模式不会用到密钥；可先填好，关掉 mock 即生效' : '仅存本机；明文输入有泄漏风险，导出永不含密钥'}>
+        <Field label="API Key" htmlFor="apiKey">
           <div className="flex gap-2">
             <TextInput id="apiKey" type={showKey ? 'text' : 'password'} value={settings.apiKey} onChange={(e) => set({ apiKey: e.target.value })} placeholder="sk-…" className="flex-1" />
             <Button variant="secondary" size="md" onClick={() => setShowKey((v) => !v)} aria-label={showKey ? '隐藏密钥' : '显示密钥'} icon={<Icon name="eye" size={15} />} />
           </div>
         </Field>
-        <Field label="Model" htmlFor="model" hint="填该厂商的模型 id；测试连接成功后会刷出可访问模型列表，点胶囊即选用">
+        <Field label="Model" htmlFor="model">
           <TextInput id="model" value={settings.model} onChange={(e) => set({ model: e.target.value })} />
         </Field>
         {modelsState.list !== null ? (
@@ -105,10 +105,7 @@ export function ModelCard() {
         ) : null}
         {modelsState.error !== null ? <p className="text-xs text-danger" role="alert">{modelsState.error}</p> : null}
         <div className="flex items-center justify-between rounded-md bg-sunken px-3 py-2.5">
-          <div>
-            <p className="text-sm font-medium text-ink">mock 模式</p>
-            <p className="mt-0.5 text-xs text-muted">不连真模型，用确定性 fixtures 跑通全流程；不开 key 也能用</p>
-          </div>
+          <p className="text-sm font-medium text-ink">mock 模式</p>
           <Toggle checked={settings.mockMode} onChange={(v) => set({ mockMode: v })} label="mock 模式" />
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -122,33 +119,27 @@ export function ModelCard() {
         </div>
         {error ? <p className="rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">{error}</p> : null}
         <div className="space-y-4 border-t border-line pt-4">
-          <div>
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><Icon name="message" size={15} className="text-accent" />学习助手模型</h3>
-            <p className="mt-1 text-xs text-muted">随身问答（Alt+Q）可以单独用一套模型。任一项留空＝沿用上面的主模型；问答只发往你自己配置的端点，无遥测。</p>
-          </div>
-          <Field label="助手厂商预设" htmlFor="assistantProvider" hint={settings.assistantProvider ? '已单独配置厂商；Base URL 与 Model 留空时仍继承主模型对应项' : '当前跟随主模型（' + settings.provider + '）'}>
+          <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><Icon name="message" size={15} className="text-accent" />学习助手模型</h3>
+          <Field label="助手厂商预设" htmlFor="assistantProvider">
             <Select id="assistantProvider" value={settings.assistantProvider} onChange={(e) => set({ assistantProvider: e.target.value })}>
               <option value="">跟随主模型</option>
               {PROVIDER_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </Select>
           </Field>
-          <Field label="助手 Base URL" htmlFor="assistantBaseUrl" hint="留空＝沿用主模型 Base URL">
+          <Field label="助手 Base URL" htmlFor="assistantBaseUrl">
             <TextInput id="assistantBaseUrl" value={settings.assistantBaseUrl} onChange={(e) => set({ assistantBaseUrl: e.target.value })} placeholder={settings.baseUrl} />
           </Field>
-          <Field label="助手 Model" htmlFor="assistantModel" hint={'留空＝沿用主模型（当前实际使用：' + (settings.assistantModel || settings.model) + '）'}>
+          <Field label="助手 Model" htmlFor="assistantModel">
             <TextInput id="assistantModel" value={settings.assistantModel} onChange={(e) => set({ assistantModel: e.target.value })} placeholder={settings.model} />
           </Field>
-          <Field label="助手 API Key" htmlFor="assistantApiKey" hint="留空＝沿用主模型密钥；仅存本机，导出永不含这个密钥">
+          <Field label="助手 API Key" htmlFor="assistantApiKey">
             <div className="flex gap-2">
               <TextInput id="assistantApiKey" type={showAssistantKey ? 'text' : 'password'} value={settings.assistantApiKey} onChange={(e) => set({ assistantApiKey: e.target.value })} placeholder="留空＝沿用主模型" className="flex-1" />
               <Button variant="secondary" size="md" onClick={() => setShowAssistantKey((v) => !v)} aria-label={showAssistantKey ? '隐藏助手密钥' : '显示助手密钥'} icon={<Icon name="eye" size={15} />} />
             </div>
           </Field>
           <div className="flex items-center justify-between rounded-md bg-sunken px-3 py-2.5">
-            <div>
-              <p className="text-sm font-medium text-ink">显示悬浮球</p>
-              <p className="mt-0.5 text-xs text-muted">右下角常驻入口，可拖动记忆位置；Alt+Q 同样能开关问答窗</p>
-            </div>
+            <p className="text-sm font-medium text-ink">显示悬浮球</p>
             <Toggle checked={settings.showAssistantBall} onChange={(v) => set({ showAssistantBall: v })} label="显示悬浮球" />
           </div>
         </div>

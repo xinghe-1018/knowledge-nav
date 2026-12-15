@@ -207,7 +207,7 @@ export function FloatingDetailWindow({
       <Skeleton className="h-4 w-5/6" />
     </div>
   ) : brief === null ? (
-    <p className="text-sm text-muted">没拿到简介。切到「详解」看看，或重试一次。</p>
+    <p className="text-sm text-muted">暂无简介</p>
   ) : (
     <p className="whitespace-pre-wrap text-sm leading-7 text-ink">{brief}</p>
   );
@@ -215,7 +215,6 @@ export function FloatingDetailWindow({
   const detailBody = error !== null ? (
     <div className="space-y-2">
       <p className="text-sm text-danger">{error}</p>
-      <p className="text-xs text-muted">检查模型设置后重试；或者先关掉这个窗，稍后再看。</p>
       <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={14} />} onClick={retry}>重试</Button>
     </div>
   ) : showStream ? (
@@ -232,7 +231,7 @@ export function FloatingDetailWindow({
       <Skeleton className="h-4 w-4/6" />
     </div>
   ) : content === null ? (
-    <p className="text-sm text-muted">没拿到内容。可以重试一次，或先在新页打开。</p>
+    <p className="text-sm text-muted">暂无内容</p>
   ) : (
     <MarkdownView
       content={markdown}

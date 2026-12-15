@@ -106,13 +106,12 @@ export function OnboardingPage() {
       <PageHeader
         eyebrow="第 1 步 · 诊断"
         title="自述确认"
-        subtitle={'核对模型从「' + (direction || '所选方向') + '」自述里抽出的概念：可改判级、删除或手动补充。确认后进入自适应小测量。'}
         actions={<Button variant="ghost" icon={<Icon name="arrow-left" size={15} />} onClick={back}>返回</Button>}
       />
 
       {draft === null ? (
         <Card className="mb-5">
-          <Field label="你的自述" hint="随便写几句：学过什么、哪里模糊、哪里混淆。模型只抽取你原话里出现过的概念（quote 必须是原文子串）。" required>
+          <Field label="你的自述" required>
             <TextArea
               className="min-h-32"
               placeholder={'例如：我对「' + (direction || '这个方向') + '」看过一些科普视频，数学基础比较模糊……'}
@@ -156,7 +155,6 @@ export function OnboardingPage() {
             <EmptyState
               icon="search"
               title="没能从自述里识别出概念"
-              description="可以手动补充你会的/没学过的概念，或直接去小测（自述不是必经步骤）。"
             />
           ) : (
             <div className="space-y-3">

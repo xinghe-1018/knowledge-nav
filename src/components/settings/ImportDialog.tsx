@@ -38,7 +38,7 @@ export function ImportDialog({
         {mergeReview !== null ? (
           <>
             <h3 className="mb-2 flex items-center gap-2 text-base font-semibold"><Icon name="alert" size={17} />合并冲突确认</h3>
-            <p className="mb-3 text-sm text-ink-soft">以下 {mergeReview.conflicts.length} 项状态在本地与导入文件中证据同级、时刻相同但结论不同（H13）。逐项选择保留哪边，默认导入值：</p>
+            <p className="mb-3 text-sm text-ink-soft">以下 {mergeReview.conflicts.length} 项冲突，逐项选择保留哪边（默认导入值）：</p>
             <div className="max-h-64 space-y-2 overflow-auto pr-1">
               {mergeReview.conflicts.map((conflict) => {
                 const key = conflict.nodeId + '|' + conflict.field;
@@ -71,8 +71,6 @@ export function ImportDialog({
                   <>
                     <li>节点 {fileCounts.nodes} · 边 {fileCounts.edges} · 状态 {fileCounts.states}</li>
                     <li>批次 {fileCounts.batches} · 测量 {fileCounts.quizSessions} · 自述 {fileCounts.selfReports} · 书签 {fileCounts.bookmarks}</li>
-                    <li className="flex items-center gap-1.5 text-success"><Icon name="check" size={14} />不改你的设置（模型、主题、参数都保持本机现状）</li>
-                    <li className="flex items-center gap-1.5 text-success"><Icon name="check" size={14} />不含 apiKey（本机密钥不会被覆盖）</li>
                   </>
                 );
               })()}

@@ -223,7 +223,6 @@ export function BookmarksPage() {
       <PageHeader
         eyebrow="谱系"
         title="书签"
-        subtitle="想学但还没学的知识点先插在这里，按 Alt+B 随时回到这一页。每条都记着你是在哪一页收藏的——学完一个，点「回到收藏处」就回到当时那一页，剩下的候选还在原地等着。"
         actions={
           <div className="flex items-center gap-2">
             <Badge tone="accent" icon={<Icon name="bookmark-plus" size={12} />}>待学 {pendingTotal}</Badge>
@@ -247,7 +246,6 @@ export function BookmarksPage() {
         <EmptyState
           icon="bookmark-plus"
           title="书签还是空的"
-          description="在候选卡上点书签图标（或按 Shift+1…9）先存起来，正文里的关键词胶囊、标题旁的书签按钮也能收；按 Alt+B 随时回到这里。收藏不建节点、不烧 token，点开才生成。"
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <Button variant="primary" icon={<Icon name="signpost" size={15} />} onClick={() => navigate('/entry')}>去入口开始</Button>
@@ -282,7 +280,7 @@ export function BookmarksPage() {
 
           {visible.length === 0 ? (
             <Card flush className="p-6 text-center text-sm text-muted">
-              {query.trim() !== '' ? '没有匹配的书签，换个关键词试试。' : filter === 'pending' ? '待学清单空了——想学的都学过了。切到「已学」可以回看，或标回待学重学一遍。' : '还没有已学的书签。'}
+              {query.trim() !== '' ? '没有匹配的书签' : filter === 'pending' ? '待学清单空了' : '还没有已学的书签'}
             </Card>
           ) : grouped ? (
             <div className="space-y-4">
@@ -316,11 +314,6 @@ export function BookmarksPage() {
               <ul className="space-y-3">{visible.map(row)}</ul>
             </Card>
           )}
-
-          <p className="mt-4 text-[11px] leading-5 text-muted">
-            打开某个知识点后，对应书签会自动标为「已学」（可手动标回待学）。收藏只是记下意图：不建节点、不烧 token、不改学习记录；
-            「回到收藏处」也只退视图，不会回滚你的掌握度与证据。书签随导出文件一起走，导入时按概念去重合并。
-          </p>
         </>
       )}
     </div>

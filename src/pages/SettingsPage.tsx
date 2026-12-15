@@ -63,7 +63,6 @@ export function SettingsPage() {
       <PageHeader
         eyebrow="配置"
         title="设置"
-        subtitle="模型、学习参数、数据、成本与版本。所有设置仅存本机；导出文件只含学习数据，不含设置与 apiKey。"
       />
 
       <div role="tablist" aria-label="设置分组" className="mb-5 flex flex-wrap gap-2">

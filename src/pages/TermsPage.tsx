@@ -104,7 +104,6 @@ export function TermsPage() {
       <PageHeader
         eyebrow="谱系"
         title="术语库"
-        subtitle="正文里点过的、以及模型标记过的专业词都收在这里，按学科分组、组内由易到难排列；知识树里不再挂术语节点。"
         actions={<Badge tone="neutral">{index.total} 个术语</Badge>}
       />
 
@@ -114,7 +113,6 @@ export function TermsPage() {
         <EmptyState
           icon="bookmark"
           title="术语库还是空的"
-          description="打开几个节点、读一读正文，模型标记过的专业词和点开过的术语会自动收进来。"
           action={<Button variant="primary" icon={<Icon name="compass" size={15} />} onClick={() => navigate("/entry")}>去入口开始</Button>}
         />
       ) : (
@@ -145,7 +143,7 @@ export function TermsPage() {
           </Card>
 
           {visibleGroups.length === 0 ? (
-            <Card flush className="p-6 text-center text-sm text-muted">没有匹配的术语，换个关键词试试。</Card>
+            <Card flush className="p-6 text-center text-sm text-muted">没有匹配的术语</Card>
           ) : (
             <div className="space-y-4">
               {visibleGroups.map((group) => (

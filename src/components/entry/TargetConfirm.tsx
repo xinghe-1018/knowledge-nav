@@ -84,7 +84,6 @@ export function TargetConfirm({
     || normalizeLabel(option.label).includes(filterNorm);
   const visibleRoots = roots.filter(matchesFilter);
   const visiblePools = pools.filter(matchesFilter);
-  const hasParentChoice = parentNodeId !== '';
 
   return (
     <Card className="peel-in mb-5 border-2 border-accent-line" role="region" aria-label={'确认直接学：' + label} data-target-confirm>
@@ -157,15 +156,6 @@ export function TargetConfirm({
             <span>知识点</span>
           </label>
         </div>
-        {kindLocked ? (
-          <p className="mt-2 text-xs text-muted">它已经存在于你的谱系里，沿用原来的层级（这里不改类型）。</p>
-        ) : (
-          <p className="mt-2 text-xs text-muted">
-            {kind === 'direction'
-              ? '方向是学科级的一整块（会进知识树的「学科」根）。'
-              : '知识点是更细的一站，通常挂在某个方向下面。'}
-          </p>
-        )}
       </fieldset>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
@@ -200,11 +190,6 @@ export function TargetConfirm({
               </optgroup>
             ) : null}
           </Select>
-          <p className="mt-1.5 text-xs text-muted">
-            {hasParentChoice
-              ? '确认后它会挂在所选方向下面；知识树里能顺着走回来，补测也以这个方向为基准。'
-              : '不选的话，它在知识树里是一个独立的根；补测以它自己为基准方向。'}
-          </p>
         </div>
       </div>
 
@@ -226,7 +211,6 @@ export function TargetConfirm({
             title="没打开成功"
             description={error}
             onRetry={onConfirm}
-            hint="可以重试；也可以先取消，换个写法再试。"
           />
         </div>
       ) : null}

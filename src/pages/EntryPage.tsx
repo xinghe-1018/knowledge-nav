@@ -66,7 +66,7 @@ const LOOP = [
 
 /** 第 1 步内：子方向层（T1 + 换一批，OUTLINE-M10 §3.4）。状态由 EntryPage 驱动，这里只管渲染。 */
 function SubDirections({
-  direction, batch, batchIndex, loading, error, seenCount, onPick, onRefresh, onRetry, onBack,
+  direction, batch, batchIndex, loading, error, onPick, onRefresh, onRetry, onBack,
 }: {
   direction: string;
   batch: SubDirectionBatch | null;
@@ -80,7 +80,7 @@ function SubDirections({
   onBack: () => void;
 }) {
   if (error) {
-    return <ErrorState description={error} onRetry={onRetry} hint="mock 模式下应始终可用，请重试；R 键会重跑当前批。" />;
+    return <ErrorState description={error} onRetry={onRetry} />;
   }
   if (batch === null) return <LoadingState label={'正在细分「' + direction + '」…'} />;
   if (batch.exhausted) {
@@ -88,7 +88,6 @@ function SubDirections({
       <EmptyState
         icon="signpost"
         title={'「' + direction + '」的真实子方向已经看遍了'}
-        description={'这个方向总共就 ' + seenCount + ' 个真实分支，已经整批看了个遍。看回上一批不花 token；也可以换个方向，或在下面输入自定义子方向。'}
         action={<Button size="sm" variant="secondary" icon={<Icon name="arrow-left" size={14} />} onClick={onBack}>看回上一批</Button>}
       />
     );
@@ -98,7 +97,6 @@ function SubDirections({
       <EmptyState
         icon="check"
         title={'「' + direction + '」已到合适粒度'}
-        description="方向细分到此为止（深度上限 / 无更细的真实子方向）。更细的关键词将在内容页 / 知识树中导航；可直接进入下一步。"
         action={batchIndex > 0 ? <Button size="sm" variant="ghost" icon={<Icon name="arrow-left" size={14} />} onClick={onBack}>看回上一批</Button> : undefined}
       />
     );
@@ -118,9 +116,6 @@ function SubDirections({
           换一批
         </Button>
       </div>
-      {batch.regenerated ? (
-        <p className="mb-2 text-[11px] leading-4 text-muted">与上一批重合太多，已经自动重新问过一次了。</p>
-      ) : null}
       <div key={batchIndex} className="kn-stagger flex flex-wrap gap-2">
         {batch.output.subDirections.map((s) => (
           <Chip key={s.canonicalKey} icon={<Icon name="signpost" size={14} />} onClick={() => onPick(s.label)} title={s.summary}>
@@ -156,7 +151,7 @@ function DirectionDetail({
           <Badge tone="accent" icon={<Icon name="scroll" size={12} />}>方向详情</Badge>
         </div>
         {loading ? <LoadingState label={'正在看「' + label + '」的详细说明…'} /> : null}
-        {error ? <ErrorState description={error} onRetry={reload} hint="mock 模式下应始终可用，请重试。" /> : null}
+        {error ? <ErrorState description={error} onRetry={reload} /> : null}
         {data && !loading ? (
           <div>
             <p className="mt-2 text-[15px] leading-7 text-ink-soft">{data.overview}</p>
@@ -200,8 +195,8 @@ function DirectionDetail({
 /** 入口向导步骤指示器：每一步分开，何时进下一步由用户点按决定。 */
 function WizardSteps({ step, onBack }: { step: 1 | 2; onBack: () => void }) {
   const items = [
-    { n: 1 as const, label: '选方向', desc: '可逐级细分' },
-    { n: 2 as const, label: '诊断知识边界', desc: '自述或小测' },
+    { n: 1 as const, label: '选方向' },
+    { n: 2 as const, label: '诊断知识边界' },
   ];
   return (
     <ol className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-3">
@@ -227,10 +222,7 @@ function WizardSteps({ step, onBack }: { step: 1 | 2; onBack: () => void }) {
               ].join(' ')}>
                 {done ? <Icon name="check" size={13} /> : s.n}
               </span>
-              <span>
-                <span className={['block text-sm font-medium', active ? 'text-accent-hover' : 'text-ink'].join(' ')}>{s.label}</span>
-                <span className="block text-[11px] text-muted">{s.desc}</span>
-              </span>
+              <span className={['text-sm font-medium', active ? 'text-accent-hover' : 'text-ink'].join(' ')}>{s.label}</span>
             </button>
             {i < items.length - 1 ? <Icon name="chevron-right" size={16} className="text-line-strong" /> : null}
           </li>
@@ -510,7 +502,6 @@ export function EntryPage() {
       <PageHeader
         eyebrow="知识导航"
         title="入口"
-        subtitle="先选一个方向（可逐级细分），由你决定何时进入下一步，再用自述或直接小测确认知识边界——小测以你所选方向为基准。"
       />
 
       {/* 核心循环示意（§9.1 空态说明） */}
@@ -656,9 +647,6 @@ export function EntryPage() {
               </Button>
             </div>
           </div>
-          {entryDirectEnabled && direction ? (
-            <p className="mt-2 text-right text-xs text-muted">不想细分也不想先测？点「直接学这个方向」跳过小测，进内容页后仍可补一次边界诊断。</p>
-          ) : null}
         </Card>
       ) : (
         <Card className="flex flex-col">
@@ -666,9 +654,6 @@ export function EntryPage() {
             <h2 className="text-base font-semibold">第 2 步 · 诊断知识边界</h2>
             <Button size="sm" variant="ghost" icon={<Icon name="arrow-left" size={14} />} onClick={() => setStep(1)}>上一步</Button>
           </div>
-          <p className="mb-3 text-sm text-muted">
-            两种方式都会进入自适应小测量来确认边界（H1 双入口），小测以第 1 步所选方向为基准。
-          </p>
           <div className="mb-4 flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2 text-sm">
             <Icon name="compass" size={15} className="text-accent" />
             <span className="text-muted">基准方向：</span>

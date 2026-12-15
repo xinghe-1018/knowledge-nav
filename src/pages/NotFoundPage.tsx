@@ -10,7 +10,6 @@ export function NotFoundPage() {
         <Icon name="compass" size={26} />
       </span>
       <h1 className="text-2xl font-semibold tracking-tight text-ink">页面不存在</h1>
-      <p className="mt-2 max-w-sm text-sm text-muted">这条路径没有对应的视图。回到入口重新开始探索。</p>
       <Button variant="primary" className="mt-6" icon={<Icon name="arrow-left" size={15} />} onClick={() => navigate('/entry')}>
         返回入口
       </Button>
