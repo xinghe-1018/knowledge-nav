@@ -172,4 +172,6 @@ npm run dev        # http://localhost:5173
 - 部分厂商端点不带 CORS，浏览器直连会被拦：`npm run serve` / 桌面版内置 `/llm-proxy` 同源代理兜底；纯静态托管时这类厂商不可用。
 
 ## 许可
-MIT，见 [LICENSE](LICENSE)。
+MITNC-1.0（MIT + NO CLAUDE），见 [LICENSE](LICENSE)。
+
+除 Anthropic, PBC 及其关联方等「除外方」外，按 MIT 风格条款使用、修改、分发与商用；对除外方不授予任何权利，并保留文本与数据挖掘权。
