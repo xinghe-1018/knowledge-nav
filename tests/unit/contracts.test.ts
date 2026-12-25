@@ -12,9 +12,9 @@ describe('任务契约表（OUTLINE §7.2）', () => {
     for (const id of LLM_TASK_IDS) expect(TASK_SPECS[id].id).toBe(id);
   });
 
-  it('缓存策略与项目书一致：只有 T1/T6/T7/T8/T11 缓存（T12 随身问答不缓存）', () => {
+  it('缓存策略：T1/T6/T7/T8/T10/T11 缓存（T10 只按内容/结果确定性重放，T12 随身问答不缓存）', () => {
     const cacheable = LLM_TASK_IDS.filter((id) => TASK_SPECS[id].cacheable);
-    expect(cacheable).toEqual(['T1', 'T6', 'T7', 'T8', 'T11']);
+    expect(cacheable).toEqual(['T1', 'T6', 'T7', 'T8', 'T10', 'T11']);
   });
 
   it('temperature：结构化任务 0.2、内容任务 0.7、随身问答 0.5', () => {

@@ -20,7 +20,7 @@ import { useViewStore } from '@/stores/viewStore';
 import { normalizeViewEntry } from '@/services/viewNavigator';
 import type { Settings, ViewStackEntry } from '@/types';
 import { zBookmark, zSettings } from '@/types/schemas';
-import { db as defaultDb, readWorkspace, writeWorkspace, type KnowledgeNavDb, type WorkspaceSnapshot } from './db';
+import { db as defaultDb, readWorkspace, writeViewStack, writeWorkspace, type KnowledgeNavDb, type WorkspaceSnapshot } from './db';
 
 export interface AutoSaveOptions {
   /** 变更后延迟写入的毫秒数，默认 0 = write-through（同 tick 合并；§10 崩溃安全）。 */
@@ -29,10 +29,22 @@ export interface AutoSaveOptions {
   db?: KnowledgeNavDb;
 }
 
+type WorkspaceWriteKind = 'full' | 'view';
+
 /** 待触发的 debounce 计时器（模块级：同一页面只允许一个自动保存实例）。 */
-interface PendingSave {
-  timer: ReturnType<typeof setTimeout>;
-  db: KnowledgeNavDb;
+let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingKind: WorkspaceWriteKind | null = null;
+let pendingDb: KnowledgeNavDb | undefined;
+let microtaskQueued = false;
+/** 正在进行的写入；同一时刻只有一次 Dexie 事务，写入期间的新变更合并到下一份最新快照。 */
+let activeWrite: Promise<void> | undefined;
+/** 导入/清空等显式整库操作期间暂停自动保存，避免旧快照在替换完成后又写回来。 */
+let exclusiveWrite = false;
+let exclusiveQueue: Promise<void> = Promise.resolve();
+
+function mergeWriteKind(left: WorkspaceWriteKind | null, right: WorkspaceWriteKind): WorkspaceWriteKind {
+  // 只要本轮有任何完整状态变化，就不能只写 viewStack。
+  return left === 'full' || right === 'full' ? 'full' : 'view';
 }
 
 /** 设置同步镜像键（localStorage，同步写；不含 apiKey）。 */
@@ -73,10 +85,6 @@ function readSettingsMirror(): SettingsMirror | undefined {
   }
 }
 
-let pending: PendingSave | undefined;
-/** 串行化写入，避免两次全量写并发交错。 */
-let writeQueue: Promise<void> = Promise.resolve();
-
 async function persistWorkspace(target: KnowledgeNavDb): Promise<void> {
   // getSettings() 是「设置字段 + action 函数」的混合状态；zSettings.parse 只保留声明字段，否则 IndexedDB 克隆失败。
   const settings = zSettings.parse(getSettings());
@@ -91,21 +99,102 @@ async function persistWorkspace(target: KnowledgeNavDb): Promise<void> {
   );
 }
 
-/** 把一次全量写排进队列；返回本次写入的 Promise（失败可见，队列本身不中断）。 */
-function enqueueWrite(target: KnowledgeNavDb): Promise<void> {
-  const next = writeQueue.then(() => persistWorkspace(target));
-  writeQueue = next.catch((error: unknown) => {
-    // 自动保存失败不能拖死后续保存；错误记录后队列继续。
-    console.error('[autoSave] 工作副本写入失败：', error);
-  });
-  return next;
+async function persistViewWorkspace(target: KnowledgeNavDb): Promise<void> {
+  // 滚动只改 viewStack：不重写 nodes/states/quiz 等学习数据，也不动设置。
+  await writeViewStack(target, useViewStore.getState().stack);
 }
 
-/** 清掉尚未触发的 debounce 计时器。 */
-function cancelPending(): void {
-  if (pending === undefined) return;
-  clearTimeout(pending.timer);
-  pending = undefined;
+/** 清掉尚未触发的 debounce 计时器（待写内容仍保留在 pendingKind）。 */
+function cancelPendingTimer(): void {
+  if (pendingTimer === undefined) return;
+  clearTimeout(pendingTimer);
+  pendingTimer = undefined;
+}
+
+/** 开始一次写入；完成后再看写入期间是否又攒了变更（只写最新一份快照）。 */
+function beginWrite(kind: WorkspaceWriteKind, target: KnowledgeNavDb): void {
+  const pending = kind === 'full' ? persistWorkspace(target) : persistViewWorkspace(target);
+  let settled: Promise<void>;
+  settled = pending.finally(() => {
+    if (activeWrite === settled) activeWrite = undefined;
+    pumpPendingWrite();
+  });
+  activeWrite = settled;
+  // 自动保存失败不能拖死后续保存；错误记录后队列继续。
+  void settled.catch((error: unknown) => {
+    console.error('[autoSave] 工作副本写入失败：', error);
+  });
+}
+
+/** 同一时刻只跑一笔事务；等待中的多次变化已经由 pendingKind 合并成一份最新快照。 */
+function pumpPendingWrite(): void {
+  if (activeWrite !== undefined || pendingKind === null || pendingDb === undefined) return;
+  if (pendingTimer !== undefined) return;
+  const kind = pendingKind;
+  const target = pendingDb;
+  pendingKind = null;
+  pendingDb = undefined;
+  beginWrite(kind, target);
+}
+
+/**
+ * 记下待写内容并安排一次触发。
+ * debounce=0 用 microtask 合并同一个事件回调里的连续 store 更新（不能再靠 macro timer，离页时不保证能跑）。
+ */
+function scheduleWrite(kind: WorkspaceWriteKind, target: KnowledgeNavDb, debounceMs: number): void {
+  if (exclusiveWrite) return;
+  pendingDb = target;
+  pendingKind = mergeWriteKind(pendingKind, kind);
+  if (debounceMs > 0) {
+    cancelPendingTimer();
+    pendingTimer = setTimeout(() => {
+      pendingTimer = undefined;
+      pumpPendingWrite();
+    }, debounceMs);
+    return;
+  }
+  cancelPendingTimer();
+  if (microtaskQueued) return;
+  microtaskQueued = true;
+  queueMicrotask(() => {
+    microtaskQueued = false;
+    pumpPendingWrite();
+  });
+}
+
+/** 写入队列归零（显式 flush 与独占操作前都用它）。 */
+async function drainPendingWrites(): Promise<void> {
+  for (;;) {
+    cancelPendingTimer();
+    if (activeWrite !== undefined) {
+      await activeWrite;
+      continue;
+    }
+    if (pendingKind === null) return;
+    pumpPendingWrite();
+    if (activeWrite === undefined) return;
+  }
+}
+
+/**
+ * 串行执行一次显式整库操作（覆盖导入 / 清空）：先把自动保存的未落盘变更写完，暂停订阅触发，
+ * 操作完成后清掉期间由 hydrate/reset 引发的重复保存，避免旧内存快照覆盖刚导入的数据。
+ */
+export function runExclusiveWorkspaceWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = exclusiveQueue.then(async () => {
+    exclusiveWrite = true;
+    try {
+      await drainPendingWrites();
+      return await task();
+    } finally {
+      cancelPendingTimer();
+      pendingKind = null;
+      pendingDb = undefined;
+      exclusiveWrite = false;
+    }
+  });
+  exclusiveQueue = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 /**
@@ -118,56 +207,47 @@ export function startAutoSave(options: AutoSaveOptions = {}): () => void {
   const debounceMs = options.debounceMs ?? 0;
   let stopped = false;
 
-  const schedule = (): void => {
+  const scheduleFull = (): void => {
     if (stopped) return;
-    cancelPending();
-    if (debounceMs <= 0) {
-      // write-through：不经过 setTimeout（macrotask 会在整页导航 teardown 时被杀），
-      // 变更当 tick 就排进串行写队列，把离页丢数据窗口压到一次事务提交。
-      enqueueWrite(target).catch((error: unknown) => {
-        console.error('[autoSave] 即时保存失败：', error);
-      });
-      return;
-    }
-    pending = {
-      db: target,
-      timer: setTimeout(() => {
-        pending = undefined;
-        enqueueWrite(target).catch((error: unknown) => {
-          console.error('[autoSave] 定时保存失败：', error);
-        });
-      }, debounceMs),
-    };
+    scheduleWrite('full', target, debounceMs);
   };
 
   const unsubscribers = [
-    useCognitionStore.subscribe(schedule),
-    useViewStore.subscribe(schedule),
-    useBookmarkStore.subscribe(schedule),
+    useCognitionStore.subscribe(scheduleFull),
+    // 滚动、压栈、回退、补 batchId 只影响 viewStack。单表事务比整库 clear+bulkPut 便宜得多。
+    useViewStore.subscribe(() => {
+      if (!stopped) scheduleWrite('view', target, debounceMs);
+    }),
+    useBookmarkStore.subscribe(scheduleFull),
     useSettingsStore.subscribe(() => {
       writeSettingsMirror();
-      schedule();
+      scheduleFull();
     }),
     useAssistantStore.subscribe((state, previous) => {
       // 流式期间不写库（§4.6）：delta 只改内存，等 busy 落回 false 的那次变更再整体写一次。
-      if (state.messages === previous.messages) return;
       if (state.busy) return;
-      schedule();
+      // 结束时 store 先 patchMessage(done) 再 set({busy:false})：第二次通知 messages 引用没变，
+      // 必须看 busy 的 true→false 边沿，否则 done/stop/error 的终态会永远不落库。
+      if (state.messages === previous.messages && !previous.busy) return;
+      scheduleFull();
     }),
   ];
 
   return () => {
     stopped = true;
     for (const unsubscribe of unsubscribers) unsubscribe();
-    cancelPending();
+    cancelPendingTimer();
+    pendingKind = null;
+    pendingDb = undefined;
   };
 }
 
 /** 立即把当前内存状态写入工作副本（取消防抖等待，并等待队列里的写入完成）。 */
 export async function flushWorkspaceNow(options: AutoSaveOptions = {}): Promise<void> {
-  const target = options.db ?? pending?.db ?? defaultDb;
-  cancelPending();
-  await enqueueWrite(target);
+  const target = options.db ?? pendingDb ?? defaultDb;
+  pendingDb = target;
+  pendingKind = mergeWriteKind(pendingKind, 'full');
+  await drainPendingWrites();
 }
 
 function hasWorkspaceContent(workspace: WorkspaceSnapshot): boolean {

@@ -608,7 +608,9 @@ export const TASK_SPECS: Record<LlmTaskId, AnyTaskSpec> = {
     inputSchema: zT10Input,
     outputSchema: zT10Output,
     temperature: 0.2,
-    cacheable: false,
+    // T10 是对已生成正文的自检；同一正文/来源/置信度输入可确定性重放。
+    // 开启缓存让强制重生成但正文未变的 T10 省掉一次完整模型往返。
+    cacheable: true,
     validateOutput: validateT10,
   },
   T11: {

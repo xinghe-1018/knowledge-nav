@@ -93,22 +93,26 @@ export function TermPage() {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
-    void (async () => {
-      try {
-        const briefResult = await loadTermBrief({ termKey, label: displayLabel, context });
-        if (cancelled) return;
-        setBrief(briefResult.brief);
-        const detailResult = await loadTermDetail({ termKey, label: displayLabel, context });
-        if (!cancelled) setDetail(detailResult);
-      } catch (caught) {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught));
-      } finally {
-        if (!cancelled) setLoading(false);
+    // 简介和详解互不依赖：同时请求，不要让较短的 T7 挡住较长的 T8。
+    // 各自到达就展示简介，整体仍以两路全部有结果作为 loading 结束点。
+    const briefRequest = loadTermBrief({ termKey, label: displayLabel, context }, { signal: controller.signal }).then((result) => {
+      if (!cancelled) setBrief(result.brief);
+    });
+    const detailRequest = loadTermDetail({ termKey, label: displayLabel, context }, { signal: controller.signal }).then((result) => {
+      if (!cancelled) setDetail(result);
+    });
+    void Promise.allSettled([briefRequest, detailRequest]).then((results) => {
+      if (cancelled) return;
+      const rejected = results.find((result) => result.status === 'rejected');
+      if (rejected?.status === 'rejected') {
+        setError(rejected.reason instanceof Error ? rejected.reason.message : String(rejected.reason));
       }
-    })();
-    return () => { cancelled = true; };
+      setLoading(false);
+    });
+    return () => { cancelled = true; controller.abort(); };
   }, [termKey, displayLabel, context, retryTick]);
 
   /** 术语难度（m06170）：取术语库里这条术语的难度（提到它的知识点里最难的一个）。 */

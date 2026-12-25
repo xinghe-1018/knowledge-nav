@@ -47,6 +47,7 @@ import {
 } from './db';
 import type { AssistantMessageRecord } from '@/types/schemas';
 import { stableStringify } from './exportImport';
+import { runExclusiveWorkspaceWrite } from './autoSave';
 
 export interface MergeSummary {
   addedNodes: number;
@@ -427,6 +428,12 @@ function currentWorkspaceBundle(): ExportBundle {
 }
 
 export async function applyOverwrite(bundle: ExportBundle, opts: ApplyOverwriteOptions = {}): Promise<void> {
+  // 自动保存可能正好握着一份覆盖前的旧快照：先让它落完并暂停，再整库替换，
+  // 否则它可能在这个事务提交后把旧内存状态写回来。
+  return runExclusiveWorkspaceWrite(() => applyOverwriteUnlocked(bundle, opts));
+}
+
+async function applyOverwriteUnlocked(bundle: ExportBundle, opts: ApplyOverwriteOptions = {}): Promise<void> {
   const backup = opts.backup ?? true;
   const snapshot = snapshotFromExportBundle(bundle);
   // 设置默认不动（m10449）：导入别人的数据不该改我的模型/主题/参数。

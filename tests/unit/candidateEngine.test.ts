@@ -31,6 +31,7 @@ type T5Script = (input: T5Input, callIndex: number) => T5Output;
 /** 只实现 T5 的假网关：记录每次输入，绝不发网络（单测铁律）。 */
 class FakeT5Gateway implements LlmGateway {
   readonly calls: T5Input[] = [];
+  readonly signals: Array<AbortSignal | undefined> = [];
   private readonly script: T5Script;
 
   constructor(script: T5Script) {
@@ -45,6 +46,7 @@ class FakeT5Gateway implements LlmGateway {
     if (task !== 'T5') throw new Error('测试网关只实现 T5，收到：' + task);
     const t5Input = input as unknown as T5Input;
     this.calls.push(t5Input);
+    this.signals.push(_options?.signal);
     const output = this.script(t5Input, this.calls.length - 1);
     return {
       task,
@@ -310,6 +312,33 @@ describe('candidateEngine 生成与刷新（OUTLINE §6.2 / H5）', () => {
     await expect(generateCandidateBatch({ parentNodeId: parent.id }, { gateway })).rejects.toBeInstanceOf(
       LlmError,
     );
+    expect(batches()).toHaveLength(0);
+  });
+
+  it('已取消时不调用 T5、不落库', async () => {
+    const parent = seedParent();
+    const gateway = new FakeT5Gateway(() => batchOf(['甲', '乙', '丙', '丁', '戊']));
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      generateCandidateBatch({ parentNodeId: parent.id, signal: controller.signal }, { gateway }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(gateway.calls).toHaveLength(0);
+    expect(batches()).toHaveLength(0);
+  });
+
+  it('T5 返回时已取消：signal 已传下去，不再重试也不写批次', async () => {
+    const parent = seedParent();
+    const controller = new AbortController();
+    const gateway = new FakeT5Gateway(() => {
+      controller.abort();
+      return batchOf(['甲', '乙', '丙', '丁', '戊']);
+    });
+    await expect(
+      generateCandidateBatch({ parentNodeId: parent.id, signal: controller.signal }, { gateway }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(gateway.calls).toHaveLength(1);
+    expect(gateway.signals).toEqual([controller.signal]);
     expect(batches()).toHaveLength(0);
   });
 });

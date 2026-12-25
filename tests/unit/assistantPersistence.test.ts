@@ -8,7 +8,7 @@
  * ④ 导出绝不包含 assistantApiKey；合并导入按 id 去重、nodeId 重映射、悬空就丢。
  */
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   KnowledgeNavDb,
   clearWorkspaceIn,
@@ -136,16 +136,57 @@ describe('Dexie v4：assistantMessages 表', () => {
 });
 
 describe('自动保存 / 启动恢复', () => {
-  it('回答结束后写一次库（两轮都 done）', async () => {
+  it('回答结束后无需手动 flush 也自动落库（两轮都 done）', async () => {
     const db = makeDb();
     setAssistantResponder(async () => ({ answer: '自动保存的回答', model: 'mock' }));
     stopAutoSave = startAutoSave({ db });
     await useAssistantStore.getState().ask('问题', { route: '/node/node-a' });
-    await flushWorkspaceNow({ db });
-    const workspace = await readWorkspace(db);
-    expect(workspace.assistantMessages).toHaveLength(2);
-    expect(workspace.assistantMessages.map((row) => row.role)).toEqual(['user', 'assistant']);
-    expect(workspace.assistantMessages[1]?.status).toBe('done');
+    await vi.waitFor(async () => {
+      const workspace = await readWorkspace(db);
+      expect(workspace.assistantMessages).toHaveLength(2);
+      expect(workspace.assistantMessages.map((row) => row.role)).toEqual(['user', 'assistant']);
+      expect(workspace.assistantMessages[1]?.status).toBe('done');
+    });
+  });
+
+  it('回答出错后无需手动 flush 也把错误状态落库', async () => {
+    const db = makeDb();
+    setAssistantResponder(async () => {
+      throw new Error('模拟失败');
+    });
+    stopAutoSave = startAutoSave({ db });
+    await useAssistantStore.getState().ask('会失败的问题', { route: '/node/node-a' });
+    await vi.waitFor(async () => {
+      const workspace = await readWorkspace(db);
+      expect(workspace.assistantMessages).toHaveLength(2);
+      expect(workspace.assistantMessages[1]?.status).toBe('error');
+      expect(workspace.assistantMessages[1]?.error).toContain('模拟失败');
+    });
+  });
+
+  it('用户停止生成后无需手动 flush 也保存已有内容', async () => {
+    const db = makeDb();
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    setAssistantResponder(async (input) => {
+      input.onDelta('已经收到的内容');
+      await gate;
+      return { answer: '完整回答' };
+    });
+    stopAutoSave = startAutoSave({ db });
+    const pending = useAssistantStore.getState().ask('中途停止', { route: '/node/node-a' });
+    await vi.waitFor(() => expect(useAssistantStore.getState().messages[1]?.text).toBe('已经收到的内容'));
+    useAssistantStore.getState().stop();
+    release();
+    await pending;
+    await vi.waitFor(async () => {
+      const workspace = await readWorkspace(db);
+      expect(workspace.assistantMessages).toHaveLength(2);
+      expect(workspace.assistantMessages[1]?.text).toBe('已经收到的内容');
+      expect(workspace.assistantMessages[1]?.status).toBe('done');
+    });
   });
 
   it('流式进行中不把 streaming 占位写进库', async () => {

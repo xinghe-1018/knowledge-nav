@@ -275,6 +275,18 @@ export async function writeWorkspace(
 }
 
 /**
+ * 只替换视图栈（滚动位置 / 压栈 / 回退）。学习数据没有变化，不能为了一个 scrollTop
+ * 去清空并重写 nodes、states、quiz 等全部表。仍在单独事务里 clear+bulkAdd，保证栈本身不半写。
+ * 不更新 lastSavedAt：设置镜像拿它比较的是「完整快照」的落盘时间。
+ */
+export async function writeViewStack(source: KnowledgeNavDb, viewStack: ViewStackEntry[]): Promise<void> {
+  await source.transaction('rw', source.viewStack, async () => {
+    await source.viewStack.clear();
+    if (viewStack.length > 0) await source.viewStack.bulkAdd(viewStack);
+  });
+}
+
+/**
  * 清空「工作副本」学习数据（导入前/重置用）。
  * 刻意保留 settings（本机配置与 apiKey，§10 隐私口径）与 backups（覆盖导入的后悔药）。
  * 注意：不清内存 store，调用方需要自己 resetCognition / resetStack（本层不碰 UI 状态）。

@@ -26,6 +26,8 @@ import {
 /** T6/T10 假网关：记录输入、按 label 造内容；T10 只报一条 overclaim。 */
 class FakeContentGateway implements LlmGateway {
   readonly calls: Array<{ task: LlmTaskId; input: unknown }> = [];
+  readonly signals: Array<AbortSignal | undefined> = [];
+  onRun?: (task: LlmTaskId) => void;
   readonly deltas: string[][] = [];
   failWith?: Error;
 
@@ -35,6 +37,8 @@ class FakeContentGateway implements LlmGateway {
     _options?: RunOptions,
   ): Promise<TaskResult<TaskContracts[K]['output']>> {
     this.calls.push({ task, input });
+    this.signals.push(_options?.signal);
+    this.onRun?.(task);
     if (this.failWith !== undefined) throw this.failWith;
     const output = task === 'T6' ? this.t6(input as unknown as T6Input) : this.t10();
     return this.result(task, output as unknown as TaskContracts[K]['output'], false);
@@ -46,6 +50,8 @@ class FakeContentGateway implements LlmGateway {
     options: StreamOptions,
   ): Promise<TaskResult<TaskContracts[K]['output']>> {
     this.calls.push({ task, input });
+    this.signals.push(options.signal);
+    this.onRun?.(task);
     if (this.failWith !== undefined) throw this.failWith;
     const output = this.t6(input as unknown as T6Input);
     const chunks: string[] = [];
@@ -228,6 +234,27 @@ describe('ensureNodeContent（懒生成 + 缓存）', () => {
     const gateway = new FakeContentGateway();
     await expect(ensureNodeContent('missing-node', { gateway })).rejects.toThrow('节点不存在');
   });
+
+  it('signal 传给 T6 与 T10 自检', async () => {
+    const gateway = new FakeContentGateway();
+    const node = addNode('用药剂量');
+    const controller = new AbortController();
+    await ensureNodeContent(node.id, { gateway, signal: controller.signal });
+    expect(gateway.calls.map((call) => call.task)).toEqual(['T6', 'T10']);
+    expect(gateway.signals).toEqual([controller.signal, controller.signal]);
+  });
+
+  it('已取消的请求不调用模型，也不写回节点', async () => {
+    const gateway = new FakeContentGateway();
+    const node = addNode('梯度下降');
+    const controller = new AbortController();
+    controller.abort();
+    await expect(ensureNodeContent(node.id, { gateway, signal: controller.signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(gateway.signals).toHaveLength(0);
+    expect(useCognitionStore.getState().nodes[node.id]?.content).toBeUndefined();
+  });
 });
 
 describe('内容护栏与 T10 自检（§8）', () => {
@@ -280,5 +307,34 @@ describe('流式生成（runStream）', () => {
     for (let index = 1; index < snapshots.length; index += 1) {
       expect(snapshots[index]!.startsWith(snapshots[index - 1]!)).toBe(true);
     }
+  });
+
+  it('流式中途取消：T6 返回后不跑自检，也不写回节点', async () => {
+    const gateway = new FakeContentGateway();
+    const node = addNode('用药剂量');
+    const controller = new AbortController();
+    await expect(
+      generateNodeContent(node.id, {
+        gateway,
+        signal: controller.signal,
+        onDelta: () => controller.abort(),
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(gateway.calls.map((call) => call.task)).toEqual(['T6']);
+    expect(useCognitionStore.getState().nodes[node.id]?.content).toBeUndefined();
+  });
+
+  it('T10 自检期间取消：不把未经完成自检的内容写回', async () => {
+    const gateway = new FakeContentGateway();
+    const node = addNode('用药剂量');
+    const controller = new AbortController();
+    gateway.onRun = (task) => {
+      if (task === 'T10') controller.abort();
+    };
+    await expect(ensureNodeContent(node.id, { gateway, signal: controller.signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(gateway.calls.map((call) => call.task)).toEqual(['T6', 'T10']);
+    expect(useCognitionStore.getState().nodes[node.id]?.content).toBeUndefined();
   });
 });

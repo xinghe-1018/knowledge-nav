@@ -5,10 +5,12 @@ import { Icon } from '@/components/ui/Icon';
 import { useCognitionStore, cognitionSnapshot } from '@/stores/cognitionStore';
 import { useViewStore } from '@/stores/viewStore';
 import { useBookmarkStore } from '@/stores/bookmarkStore';
+import { useAssistantStore } from '@/stores/assistantStore';
 import { buildExportBundle, exportFileName, verifyExportBundle } from '@/services/persistence/exportImport';
 import { planMerge, applyOverwrite, listBackups, restoreFromBackup, type MergeConflict } from '@/services/persistence/mergeEngine';
 import type { BackupRow } from '@/services/persistence/db';
 import { clearWorkspace } from '@/services/persistence/db';
+import { runExclusiveWorkspaceWrite } from '@/services/persistence/autoSave';
 import { canPickDirectory, canPickSaveFile, chooseDefaultDirectory, clearDefaultDirectory, getDefaultDirectory, saveBlob, saveBlobAs } from '@/services/fileTarget';
 import { clearTermBriefMemory } from '@/services/termLookup';
 import type { ExportBundle } from '@/types';
@@ -195,11 +197,23 @@ export function DataCard() {
 
   const clearNow = async () => {
     setClearStep(0);
-    resetCognition();
-    useViewStore.getState().resetStack();
-    useBookmarkStore.getState().clear();
-    clearTermBriefMemory();
-    await clearWorkspace();
+    try {
+      await runExclusiveWorkspaceWrite(async () => {
+        // 先确认库清空成功，再复位内存；不能先清 UI 而让失败/在途的自动保存写回来。
+        await clearWorkspace();
+        resetCognition();
+        useViewStore.getState().resetStack();
+        useBookmarkStore.getState().clear();
+        useAssistantStore.getState().clear();
+        clearTermBriefMemory();
+      });
+      setImportState((prev) => ({ ...prev, message: '工作副本已清空。' }));
+    } catch (caught) {
+      setImportState((prev) => ({
+        ...prev,
+        message: '清空失败：' + (caught instanceof Error ? caught.message : String(caught)),
+      }));
+    }
   };
 
   const closeImport = () => {

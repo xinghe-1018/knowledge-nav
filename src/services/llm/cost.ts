@@ -1,5 +1,7 @@
 import type { LlmTaskId } from './tasks';
 
+export type CostOutcome = 'success' | 'error' | 'aborted';
+
 /** 单次 LLM 调用记账（OUTLINE §7.1：task/tokens/耗时/缓存命中）。 */
 export interface CostEntry {
   task: LlmTaskId;
@@ -10,18 +12,24 @@ export interface CostEntry {
   cacheHit: boolean;
   mock: boolean;
   at: number;
+  /** 旧记录没有该字段，按 success 处理。 */
+  outcome?: CostOutcome;
+  /** 失败/取消的网关错误码（invalid_output、timeout、aborted…）。 */
+  errorCode?: string;
 }
 
 export interface CostTotals {
   calls: number;
   cacheHits: number;
+  /** 失败的调用（含超时/取消）；仍计入 calls 和已消耗 token。 */
+  failedCalls: number;
   promptTokens: number;
   completionTokens: number;
 }
 
 const STORAGE_KEY = 'kn.costLedger.v1';
 const ENTRY_CAP = 500;
-const ZERO: CostTotals = { calls: 0, cacheHits: 0, promptTokens: 0, completionTokens: 0 };
+const ZERO: CostTotals = { calls: 0, cacheHits: 0, failedCalls: 0, promptTokens: 0, completionTokens: 0 };
 
 /**
  * 浏览器才持久化（m01858：刷新网页不重置消耗量）。
@@ -66,12 +74,13 @@ export class CostLedger {
   }
 
   record(entry: Omit<CostEntry, 'at'> & { at?: number }): void {
-    const full: CostEntry = { ...entry, at: entry.at ?? Date.now() };
+    const full: CostEntry = { ...entry, outcome: entry.outcome ?? 'success', at: entry.at ?? Date.now() };
     this.entries.push(full);
     if (this.entries.length > ENTRY_CAP) this.entries = this.entries.slice(-ENTRY_CAP);
     this.cumulative = {
       calls: this.cumulative.calls + 1,
       cacheHits: this.cumulative.cacheHits + (full.cacheHit ? 1 : 0),
+      failedCalls: this.cumulative.failedCalls + (full.outcome === 'success' ? 0 : 1),
       promptTokens: this.cumulative.promptTokens + full.promptTokens,
       completionTokens: this.cumulative.completionTokens + full.completionTokens,
     };

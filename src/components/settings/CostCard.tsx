@@ -27,7 +27,8 @@ export function CostCard() {
 
   const totals = costLedger.totals();
   const used = totals.promptTokens + totals.completionTokens;
-  const hitRate = totals.calls > 0 ? Math.round((totals.cacheHits / totals.calls) * 100) : 0;
+  const completedCalls = Math.max(0, totals.calls - totals.failedCalls);
+  const hitRate = completedCalls > 0 ? Math.round((totals.cacheHits / completedCalls) * 100) : 0;
   const tasks = [...new Set(entries.map((entry) => entry.task))].sort();
 
   const clearCache = () => {
@@ -85,7 +86,7 @@ export function CostCard() {
         </div>
         <div className="rounded-md bg-sunken py-3">
           <p className="text-lg font-semibold tabular-nums text-ink">{totals.calls}</p>
-          <p className="text-xs text-muted">调用次数</p>
+          <p className="text-xs text-muted">调用次数{totals.failedCalls > 0 ? ' · 失败 ' + totals.failedCalls : ''}</p>
         </div>
       </div>
       {/* 用户 m07597：不做预算告警——token 记账是为了跨刷新保留、下次复用缓存少烧 token，不是拿来卡额度的 */}
@@ -120,7 +121,7 @@ export function CostCard() {
                     <td className="py-1 text-ink-soft">{entry.task}</td>
                     <td className="py-1 tabular-nums text-ink-soft">{entry.promptTokens}</td>
                     <td className="py-1 tabular-nums text-ink-soft">{entry.completionTokens}</td>
-                    <td className="py-1 text-ink-soft">{entry.cacheHit ? '命中' : '—'}</td>
+                    <td className="py-1 text-ink-soft" title={entry.errorCode}>{entry.outcome === 'error' ? '失败' : entry.outcome === 'aborted' ? '取消' : entry.cacheHit ? '命中' : '—'}</td>
                   </tr>
                 ))}
               </tbody>

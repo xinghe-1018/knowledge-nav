@@ -59,7 +59,9 @@ export function computeBudgetStatus(ledger: CostLedger = costLedger, budget: num
     exceeded,
     calls: totals.calls,
     cacheHits: totals.cacheHits,
-    cacheHitRate: totals.calls === 0 ? 0 : totals.cacheHits / totals.calls,
+    // 失败请求也是真实开销（计入 calls/token），但不是「可复用生成」的一次有效调用，
+    // 因此缓存命中率只在实际完成的调用里算，避免失败把命中率人为压低。
+    cacheHitRate: totals.calls - totals.failedCalls <= 0 ? 0 : totals.cacheHits / (totals.calls - totals.failedCalls),
     totals,
   };
 }

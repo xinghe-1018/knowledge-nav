@@ -30,6 +30,8 @@ export interface NodeContentOptions {
   force?: boolean;
   /** 注入时钟（测试用）。 */
   now?: () => number;
+  /** 页面切走/重新请求时取消进行中的 T6/T10，避免陈旧结果写回。 */
+  signal?: AbortSignal;
 }
 
 export interface NodeContentResult {
@@ -104,6 +106,7 @@ export function isMockContent(content: NodeContent | null | undefined): boolean 
  * 否则调 T6，过内容护栏并按需 T10 自检，最后写回节点。
  */
 export async function ensureNodeContent(nodeId: string, options: NodeContentOptions = {}): Promise<NodeContentResult> {
+  if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const store = useCognitionStore.getState();
   const node = store.nodes[nodeId];
   if (node === undefined) throw new Error('节点内容生成失败：节点不存在（nodeId=' + nodeId + '）');
@@ -133,11 +136,16 @@ export async function generateNodeContent(nodeId: string, options: NodeContentOp
   let result: { output: { markdown: string; sources: unknown; confidence: NodeContent['confidence']; disputed?: boolean; difficulty?: ConceptNode['difficulty']; example?: NodeContent['example'] }; cacheHit: boolean };
   // force（重新生成/纠错后）跳过网关缓存，确保真重烧而非命中旧输出（审计 MAJOR-1）
   const bypassCache = options.force === true;
+  const requestOptions = {
+    bypassCache,
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  };
   if (options.onDelta !== undefined) {
-    result = await gateway.runStream('T6', input, { onDelta: options.onDelta, bypassCache });
+    result = await gateway.runStream('T6', input, { ...requestOptions, onDelta: options.onDelta });
   } else {
-    result = await gateway.run('T6', input, { bypassCache });
+    result = await gateway.run('T6', input, requestOptions);
   }
+  if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
   const raw: NodeContent = {
     markdown: result.output.markdown,
@@ -158,9 +166,11 @@ export async function generateNodeContent(nodeId: string, options: NodeContentOp
   if (shouldSelfCheck(content)) {
     selfChecked = true;
     try {
-      const checked = await runContentSelfCheck(gateway, content);
+      const checked = await runContentSelfCheck(gateway, content, options.signal === undefined ? {} : { signal: options.signal });
       issues = checked.issues;
-    } catch {
+    } catch (error) {
+      // 取消不是自检失败：不能吞掉后照常写回半截状态。
+      if (options.signal?.aborted) throw error;
       // T10 自检失败不应丢弃已生成的 T6 正文：降级为「未自检」仍写回（审计 MINOR-7）
       selfChecked = false;
       issues = [];
@@ -169,6 +179,7 @@ export async function generateNodeContent(nodeId: string, options: NodeContentOp
 
   // 写回节点：内容缓存留在节点上（导出时随节点走，导入后免重生成）。
   // 重取最新节点再 spread，避免覆盖生成期间并发写入的 aliases/correction（审计 MINOR-6）
+  if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   content = { ...content, cachedAt: now() };
   const latest = useCognitionStore.getState().nodes[nodeId] ?? node;
   // 难度（m06170）：T6 对「这个概念本身多难」的判断比候选阶段的估计更准，拿到就覆盖；

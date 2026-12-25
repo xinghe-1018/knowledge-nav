@@ -122,17 +122,22 @@ export function shouldSelfCheck(content: NodeContent): boolean {
 export async function runContentSelfCheck(
   gateway: LlmGateway,
   content: NodeContent,
+  options: { signal?: AbortSignal } = {},
 ): Promise<{ issues: T10Issue[]; pass: boolean }> {
-  const result = await gateway.run('T10', {
-    markdown: content.markdown,
-    confidence: content.confidence,
-    sources: content.sources.map((source) => ({
-      title: source.title,
-      type: source.type,
-      ...(source.url === undefined ? {} : { url: source.url }),
-    })),
-    ...(content.disputed === undefined ? {} : { disputed: content.disputed }),
-  });
+  const result = await gateway.run(
+    'T10',
+    {
+      markdown: content.markdown,
+      confidence: content.confidence,
+      sources: content.sources.map((source) => ({
+        title: source.title,
+        type: source.type,
+        ...(source.url === undefined ? {} : { url: source.url }),
+      })),
+      ...(content.disputed === undefined ? {} : { disputed: content.disputed }),
+    },
+    options.signal === undefined ? undefined : { signal: options.signal },
+  );
   const issues = result.output.issues;
   return { issues, pass: issues.length === 0 };
 }

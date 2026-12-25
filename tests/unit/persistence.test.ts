@@ -348,6 +348,24 @@ describe('applyOverwrite（覆盖导入）', () => {
     expect(backups[0]!.bundle.nodes.some((node) => node.label === '即将被覆盖')).toBe(true);
   });
 
+  it('自动保存启用时，待写快照不会在覆盖导入之后回写旧数据', async () => {
+    const bundle = await incomingBundle();
+    const incomingNode = bundle.nodes[0]!;
+    const stop = startAutoSave({ db: globalDb });
+    try {
+      const localNode = createConceptNode({ label: '导入前本地节点', kind: 'keyword', granularity: 2 });
+      useCognitionStore.getState().upsertNode(localNode);
+      // 紧接着就导入，不给前面排队的自动保存先完成的机会。
+      await applyOverwrite(bundle, { backup: false });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const loaded = await readWorkspace(globalDb);
+      expect(loaded.snapshot.nodes[localNode.id]).toBeUndefined();
+      expect(loaded.snapshot.nodes[incomingNode.id]?.label).toBe('支持向量机');
+    } finally {
+      stop();
+    }
+  });
+
   it('backup=false 时不写备份', async () => {
     await applyOverwrite(await incomingBundle(), { backup: false });
     expect(await globalDb.backups.count()).toBe(0);

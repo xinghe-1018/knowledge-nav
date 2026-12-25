@@ -7,6 +7,7 @@ import { Icon } from '@/components/ui/Icon';
 import { MarkdownView } from '@/components/ui/MarkdownView';
 import { ContentSkeleton } from '@/components/ui/Skeleton';
 import { isContentUpdating, shouldShowContentSkeleton } from '@/lib/contentView';
+import { createStreamRenderScheduler, type StreamRenderScheduler } from '@/lib/streamRenderScheduler';
 import { EmptyState, ErrorState } from '@/components/ui/StateViews';
 import { MasteryDot, MASTERY_LABEL } from '@/components/ui/MasteryDot';
 import { XpBar } from '@/components/ui/GameHud';
@@ -94,6 +95,9 @@ export function NodePage() {
 
   const [content, setContent] = useState<NodeContent | null>(null);
   const [streaming, setStreaming] = useState('');
+  // 流式快照每 100ms 最多提交一次完整 Markdown 解析；完成时仍用校验后的 content。
+  const streamRenderRef = useRef<StreamRenderScheduler | null>(null);
+  if (streamRenderRef.current === null) streamRenderRef.current = createStreamRenderScheduler(setStreaming);
   const [contentLoading, setContentLoading] = useState(false);
   const [contentError, setContentError] = useState<string | null>(null);
   const [cacheHit, setCacheHit] = useState(false);
@@ -131,6 +135,7 @@ export function NodePage() {
   const bookmarkPending = pendingCount(bookmarks);
 
   const requestRef = useRef(0);
+  const contentAbortRef = useRef<AbortController | null>(null);
   const enteredAtRef = useRef<number>(Date.now());
   const reachedBottomRef = useRef(false);
   const studiedRef = useRef(false);
@@ -140,30 +145,45 @@ export function NodePage() {
       if (nodeId === undefined) return;
       requestRef.current += 1;
       const token = requestRef.current;
+      contentAbortRef.current?.abort();
+      const controller = new AbortController();
+      contentAbortRef.current = controller;
       setContentError(null);
       setContentLoading(true);
+      streamRenderRef.current?.cancel();
       setStreaming('');
       try {
         const result = await ensureNodeContent(nodeId, {
           ...(force ? { force: true } : {}),
+          signal: controller.signal,
           onDelta: (snapshot) => {
             if (requestRef.current !== token) return;
-            setStreaming(snapshot);
+            streamRenderRef.current?.schedule(snapshot);
           },
         });
         if (requestRef.current !== token) return;
+        streamRenderRef.current?.cancel();
         setContent(result.content);
         setCacheHit(result.cacheHit);
         setStreaming('');
       } catch (caught) {
-        if (requestRef.current !== token) return;
+        if (requestRef.current !== token || controller.signal.aborted) return;
+        streamRenderRef.current?.cancel();
         setContentError(caught instanceof Error ? caught.message : String(caught));
       } finally {
         if (requestRef.current === token) setContentLoading(false);
+        if (contentAbortRef.current === controller) contentAbortRef.current = null;
       }
     },
     [nodeId],
   );
+
+  useEffect(() => () => {
+    requestRef.current += 1;
+    contentAbortRef.current?.abort();
+    contentAbortRef.current = null;
+    streamRenderRef.current?.cancel();
+  }, []);
 
   // 进入节点：记一条 behavior 证据 + 懒生成正文（有缓存则不重复调 T6）
   useEffect(() => {
@@ -207,6 +227,9 @@ export function NodePage() {
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('scroll', onScroll);
+      requestRef.current += 1;
+      contentAbortRef.current?.abort();
+      contentAbortRef.current = null;
       if (!studiedRef.current) {
         recordNodeStudied(node.id, {
           dwellMs: Date.now() - enteredAtRef.current,
@@ -241,9 +264,10 @@ export function NodePage() {
       }
     }
     let cancelled = false;
+    const controller = new AbortController();
     setCandidatesLoading(true);
     setCandidatesError(null);
-    generateCandidateBatch({ parentNodeId: nodeId, ...(refreshTick > 0 ? { refresh: true } : {}) })
+    generateCandidateBatch({ parentNodeId: nodeId, signal: controller.signal, ...(refreshTick > 0 ? { refresh: true } : {}) })
       .then((result) => {
         if (cancelled) return;
         setBatch(result.batch);
@@ -260,7 +284,7 @@ export function NodePage() {
       .finally(() => {
         if (!cancelled) setCandidatesLoading(false);
       });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
   }, [nodeId, refreshTick]);
 
   const refreshCandidates = () => {

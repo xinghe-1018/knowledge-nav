@@ -16,6 +16,8 @@ import type { NodeContent } from '@/types';
 export interface TermLookupOptions {
   /** 注入网关（测试 / 离线装配用）；缺省用全局 llmGateway。 */
   gateway?: LlmGateway;
+  /** 关闭悬浮窗/切换页面时取消尚未完成的 T7/T8。 */
+  signal?: AbortSignal;
 }
 
 /** T7/T8 的共同输入（OUTLINE §7.2：术语 key + label + 所在节点上下文）。 */
@@ -49,11 +51,15 @@ export async function loadTermBrief(
 ): Promise<{ brief: string; cached: boolean }> {
   const gateway = options.gateway ?? llmGateway;
   const lookupKey = normalizeTermKey(input.termKey);
-  const result = await gateway.run('T7', {
-    termKey: lookupKey,
-    label: input.label,
-    context: input.context,
-  });
+  const result = await gateway.run(
+    'T7',
+    {
+      termKey: lookupKey,
+      label: input.label,
+      context: input.context,
+    },
+    options.signal === undefined ? undefined : { signal: options.signal },
+  );
   const brief = result.output.brief.trim();
   if (brief.length === 0) {
     // 网关只保证 min(1) 长度，全空白属于模型缺陷：如实报错，不把空简介塞给弹窗
@@ -82,11 +88,15 @@ export async function loadTermDetail(
   options: TermLookupOptions = {},
 ): Promise<NodeContent> {
   const gateway = options.gateway ?? llmGateway;
-  const result = await gateway.run('T8', {
-    termKey: normalizeTermKey(input.termKey),
-    label: input.label,
-    context: input.context,
-  });
+  const result = await gateway.run(
+    'T8',
+    {
+      termKey: normalizeTermKey(input.termKey),
+      label: input.label,
+      context: input.context,
+    },
+    options.signal === undefined ? undefined : { signal: options.signal },
+  );
   return {
     markdown: result.output.markdown,
     // 模型给的来源一律未核实（OUTLINE §5 / §8）

@@ -10,6 +10,7 @@ import { toggleKeywordBookmark } from '@/services/bookmarks';
 import { useBookmarkStore } from '@/stores/bookmarkStore';
 import { useCognitionStore } from '@/stores/cognitionStore';
 import type { NodeContent } from '@/types';
+import { createStreamRenderScheduler, type StreamRenderScheduler } from '@/lib/streamRenderScheduler';
 
 /**
  * 悬浮详细窗（M8.1，OUTLINE-NEXT §4）：右键术语/知识点就地看内容，**不导航、不压栈**。
@@ -56,6 +57,9 @@ export function FloatingDetailWindow({
   /** 术语详解 / 知识点正文状态。 */
   const [content, setContent] = useState<NodeContent | null>(null);
   const [stream, setStream] = useState('');
+  // 正文流式回调可能每 token 一次；MarkdownView 只按累计快照节流重解析。
+  const streamRenderRef = useRef<StreamRenderScheduler | null>(null);
+  if (streamRenderRef.current === null) streamRenderRef.current = createStreamRenderScheduler(setStream);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -76,13 +80,17 @@ export function FloatingDetailWindow({
 
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; };
+    return () => {
+      alive.current = false;
+      streamRenderRef.current?.cancel();
+    };
   }, []);
 
   // 换目标：tab 回到来源指定值，两路内容清空（否则上一个术语的正文会闪一下）
   useEffect(() => {
     setTab(requestedTab);
     setContent(null);
+    streamRenderRef.current?.cancel();
     setStream('');
     setError(null);
     setLoading(true);
@@ -102,9 +110,10 @@ export function FloatingDetailWindow({
     briefLoadedRef.current = key;
     if (briefAttempt === 0 && brief !== null) return; // 已经由 peekTermBrief / 上次加载填好
     let cancelled = false;
+    const controller = new AbortController();
     setBriefLoading(true);
     setBriefError(null);
-    loadTermBrief({ termKey: spec.termKey, label: title || spec.termKey, context: spec.context })
+    loadTermBrief({ termKey: spec.termKey, label: title || spec.termKey, context: spec.context }, { signal: controller.signal })
       .then((result) => {
         if (cancelled) return;
         setBrief(result.brief);
@@ -115,7 +124,7 @@ export function FloatingDetailWindow({
         setBriefError(caught instanceof Error ? caught.message : String(caught));
         setBriefLoading(false);
       });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; controller.abort(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- brief 只用于判断「已有内容」
   }, [specKey, tab, briefAttempt]);
 
@@ -126,34 +135,44 @@ export function FloatingDetailWindow({
     if (detailLoadedRef.current === key) return;
     detailLoadedRef.current = key;
     let cancelled = false;
+    const controller = new AbortController();
+    streamRenderRef.current?.cancel();
     setLoading(true);
     setError(null);
     setStream('');
     const fail = (caught: unknown) => {
       if (cancelled) return;
+      streamRenderRef.current?.cancel();
       setError(caught instanceof Error ? caught.message : String(caught));
       setLoading(false);
     };
     if (spec.kind === 'term') {
-      loadTermDetail({ termKey: spec.termKey, label: title || spec.termKey, context: spec.context })
+      loadTermDetail({ termKey: spec.termKey, label: title || spec.termKey, context: spec.context }, { signal: controller.signal })
         .then((result) => {
           if (cancelled) return;
+          streamRenderRef.current?.cancel();
           setContent(result);
           setLoading(false);
         })
         .catch(fail);
     } else {
       ensureNodeContent(spec.nodeId, {
-        onDelta: (snapshot) => { if (!cancelled) setStream(snapshot); },
+        signal: controller.signal,
+        onDelta: (snapshot) => { if (!cancelled) streamRenderRef.current?.schedule(snapshot); },
       })
         .then((result) => {
           if (cancelled) return;
+          streamRenderRef.current?.cancel();
           setContent(result.content);
           setLoading(false);
         })
         .catch(fail);
     }
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      controller.abort();
+      streamRenderRef.current?.cancel();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- spec 用 specKey 表达变化
   }, [specKey, tab, attempt]);
 

@@ -23,7 +23,7 @@ import { createConceptNode } from '@/types/factories';
  * 用来断言「同 termKey 第二次 cached=true 且 provider 只调一次」）。
  */
 class FakeTermGateway implements LlmGateway {
-  readonly calls: Array<{ task: LlmTaskId; input: unknown }> = [];
+  readonly calls: Array<{ task: LlmTaskId; input: unknown; signal?: AbortSignal }> = [];
   /** provider 真实调用次数（缓存放行则 +1）。 */
   providerCalls = 0;
   private readonly cache = new Map<string, unknown>();
@@ -33,7 +33,7 @@ class FakeTermGateway implements LlmGateway {
     input: TaskContracts[K]['input'],
     _options?: RunOptions,
   ): Promise<TaskResult<TaskContracts[K]['output']>> {
-    this.calls.push({ task, input });
+    this.calls.push({ task, input, signal: _options?.signal });
     const key = task + '|' + (input as unknown as { termKey: string }).termKey;
     const hit = this.cache.get(key);
     let cacheHit = true;
@@ -177,6 +177,14 @@ describe('termLookup 术语详细 T8（OUTLINE §7.2 / §9.5）', () => {
     expect(second.markdown).toBe(first.markdown);
     // cachedAt 是「本次读到的时刻」，缓存命中也会刷新
     expect(second.cachedAt).toBeGreaterThanOrEqual(first.cachedAt);
+  });
+
+  it('T7/T8 都把取消 signal 原样传到网关', async () => {
+    const gateway = new FakeTermGateway();
+    const controller = new AbortController();
+    await loadTermBrief(baseInput, { gateway, signal: controller.signal });
+    await loadTermDetail(baseInput, { gateway, signal: controller.signal });
+    expect(gateway.calls.map((call) => call.signal)).toEqual([controller.signal, controller.signal]);
   });
 });
 

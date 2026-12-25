@@ -239,6 +239,7 @@ export async function generateCandidateBatch(
   params: { parentNodeId: string; refresh?: boolean; signal?: AbortSignal },
   options: CandidateEngineOptions = {},
 ): Promise<{ batch: CandidateBatch; filteredOut: number; regenerated: boolean }> {
+  if (params.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const gateway = options.gateway ?? llmGateway;
   const now = options.now ?? (() => Date.now());
   const store = useCognitionStore.getState();
@@ -317,6 +318,7 @@ export async function generateCandidateBatch(
   };
 
   const first = await runAttempt();
+  if (params.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   let chosen = first;
   let regenerated = false;
 
@@ -339,6 +341,7 @@ export async function generateCandidateBatch(
   const batch = createCandidateBatch({ parentNodeId: parent.id, items: chosen.passed, refreshIndex });
   // createCandidateBatch 用真实 Date.now 打 generatedAt；注入时钟时以注入值为准（测试可断言）
   const stamped: CandidateBatch = { ...batch, generatedAt: now() };
+  if (params.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   useCognitionStore.getState().addBatch(stamped);
   return { batch: stamped, filteredOut, regenerated };
 }

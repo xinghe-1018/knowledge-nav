@@ -90,13 +90,32 @@ export interface LlmGatewayDeps {
   ledger: CostLedger;
   mockProvider: LlmProvider;
   aiSdkProviderFactory: (settings: Settings) => LlmProvider;
-  sleep: (ms: number) => Promise<void>;
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   now: () => number;
+  /** 整个请求（含修复/传输重试与退避）的总期限，到点后不再发起或继续等待新的尝试。 */
+  totalTimeoutMs?: number;
+  /** 单次 provider 尝试期限。 */
+  attemptTimeoutMs?: number;
 }
 
-const defaultSleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
+const DEFAULT_ATTEMPT_TIMEOUT_MS = 60_000;
+const DEFAULT_TOTAL_TIMEOUT_MS = 90_000;
+
+const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 
 function errorMessage(error: unknown): string {
@@ -133,10 +152,12 @@ function classifyAbort(
   signal: AbortSignal | undefined,
   outer: AbortSignal | undefined,
 ): 'aborted' | 'timeout' | null {
-  // 先判内部超时（TimeoutError）再判外部取消，避免 60s 超时被误标 aborted（审计 MINOR-12）
-  if (isTimeoutError(error)) return 'timeout';
+  // 外部取消永远优先：即使同时有一个 AbortSignal.timeout 的 TimeoutError，
+  // 也不能把用户主动取消标成超时。
   if (outer?.aborted) return 'aborted';
-  if (signal?.aborted) return outer === undefined ? 'timeout' : 'aborted';
+  // 先判内部超时（TimeoutError）再判内部 signal（审计 MINOR-12）。
+  if (isTimeoutError(error)) return 'timeout';
+  if (signal?.aborted) return 'timeout';
   if (error instanceof Error && isAbortOrTimeout(error)) return 'aborted';
   return null;
 }
@@ -173,11 +194,11 @@ function extractIssue(error: unknown): string {
   return errorMessage(error);
 }
 
-function combineSignals(outer?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(60_000);
+function combineSignals(outer: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(Math.max(1, timeoutMs));
   if (!outer) return timeout;
   if (typeof AbortSignal.any === 'function') return AbortSignal.any([outer, timeout]);
-  // 老浏览器无 AbortSignal.any：手动合并，保留 60s 内部超时（审计 MINOR-13，原来只返 outer 会丢超时）
+  // 老浏览器无 AbortSignal.any：手动合并，任意一方触发即取消。
   const controller = new AbortController();
   const forward = (): void => controller.abort();
   if (outer.aborted) controller.abort();
@@ -210,7 +231,8 @@ function contentKeyOf(task: LlmTaskId, input: unknown): string {
         ':d' + String(record.depth ?? 0) +
         ':m' + String(record.maxDepth ?? 3) +
         ':r' + String(record.refreshIndex ?? 0) +
-        ':x' + String(((record.excludeLabels as string[] | undefined) ?? []).length)
+        // 整个排除集合必须入键：只记 length 会让同长度不同清单共享同一份缓存（错误命中）。
+        ':x' + stableStringify([...((record.excludeLabels as string[] | undefined) ?? [])].sort())
       );
     case 'T6':
       // corrections / label / granularity / parentPath 都影响正文（§6.7 第 10 条），必须全入键
@@ -257,6 +279,136 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
   const aiSdkProviderFactory = overrides.aiSdkProviderFactory ?? createAiSdkProvider;
   const sleep = overrides.sleep ?? defaultSleep;
   const now = overrides.now ?? (() => Date.now());
+  const attemptTimeoutMs = Math.max(1, overrides.attemptTimeoutMs ?? DEFAULT_ATTEMPT_TIMEOUT_MS);
+  const totalTimeoutMs = Math.max(1, overrides.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS);
+
+  interface FlightListener {
+    fn: (snapshot: string) => void;
+  }
+  interface Flight {
+    controller: AbortController;
+    waiters: number;
+    listeners: Set<FlightListener>;
+    latestSnapshot?: string;
+    promise: Promise<TaskResult<unknown>>;
+  }
+
+  /** 只在同一个网关实例内合并；key 含任务、输入内容键、模型与是否绕缓存。 */
+  const flights = new Map<string, Flight>();
+
+  function flightKeyFor(task: LlmTaskId, input: unknown, options: RunOptions, stream: boolean): string | null {
+    const parsed = TASK_SPECS[task].inputSchema.safeParse(input);
+    if (!parsed.success) return null;
+    const settings = resolveSettings();
+    const model = settings.mockMode ? 'mock' : settings.model;
+    return stableStringify([
+      task,
+      stream ? 'stream' : 'run',
+      options.bypassCache === true ? 'bypass' : 'use-cache',
+      settings.mockMode ? 'mock' : 'live',
+      model,
+      contentKeyOf(task, parsed.data),
+    ]);
+  }
+
+  /**
+   * 同一请求的并发调用只发起一次实际生成。每个调用方有自己的取消信号：
+   * 取消一方只影响它自己的 Promise；最后一个等待者取消时才中止共享的 provider 请求。
+   */
+  function startShared<K extends LlmTaskId>(
+    task: K,
+    input: TaskContracts[K]['input'],
+    options: RunOptions,
+    onDelta?: (textSnapshot: string) => void,
+    stream = false,
+  ): Promise<TaskResult<TaskContracts[K]['output']>> {
+    if (options.signal?.aborted) {
+      return Promise.reject(new LlmError('aborted', task, 0, 'LLM 请求已取消或超时'));
+    }
+    const key = flightKeyFor(task, input, options, stream);
+    if (key === null) return runCore(task, input, options, onDelta);
+    let flight = flights.get(key);
+    if (flight === undefined) {
+      const controller = new AbortController();
+      const listeners = new Set<FlightListener>();
+      const created: Flight = {
+        controller,
+        waiters: 0,
+        listeners,
+        promise: Promise.resolve(undefined as unknown as TaskResult<unknown>),
+      };
+      const broadcast = (snapshot: string): void => {
+        created.latestSnapshot = snapshot;
+        for (const listener of [...listeners]) {
+          try {
+            listener.fn(snapshot);
+          } catch {
+            // 某个 UI 回调抛错，不应影响其他同一请求的等待者。
+          }
+        }
+      };
+      created.promise = runCore(
+        task,
+        input,
+        { ...options, signal: controller.signal },
+        onDelta === undefined ? undefined : broadcast,
+      ) as Promise<TaskResult<unknown>>;
+      const forget = (): void => {
+        if (flights.get(key) === created) flights.delete(key);
+      };
+      created.promise.then(forget, forget);
+      // 所有等待者都取消后可能没人再消费共享 Promise；避免 unhandled rejection。
+      created.promise.catch(() => undefined);
+      flights.set(key, created);
+      flight = created;
+    }
+    const shared = flight;
+    shared.waiters += 1;
+    const listener: FlightListener | undefined = onDelta === undefined ? undefined : { fn: onDelta };
+    if (listener !== undefined) {
+      shared.listeners.add(listener);
+      if (shared.latestSnapshot !== undefined) {
+        try {
+          listener.fn(shared.latestSnapshot);
+        } catch {
+          // 与广播一致：单个 UI 回调的错误被隔离。
+        }
+      }
+    }
+    return new Promise<TaskResult<TaskContracts[K]['output']>>((resolve, reject) => {
+      let settled = false;
+      const cleanup = (): void => {
+        shared.waiters -= 1;
+        if (listener !== undefined) shared.listeners.delete(listener);
+        options.signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = (): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (shared.waiters === 0) {
+          if (flights.get(key) === shared) flights.delete(key);
+          shared.controller.abort(options.signal?.reason);
+        }
+        reject(new LlmError('aborted', task, 0, 'LLM 请求已取消或超时'));
+      };
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+      shared.promise.then(
+        (result) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(result as TaskResult<TaskContracts[K]['output']>);
+        },
+        (error: unknown) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(error);
+        },
+      );
+    });
+  }
 
   /**
    * 网关主流程（run / runStream 共用）：onDelta 存在时首轮尝试走流式，
@@ -286,7 +438,12 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
       const cached = cache.get<unknown>(cacheKey);
       if (cached !== undefined) {
         const cachedCheck = spec.outputSchema.safeParse(cached);
-        if (cachedCheck.success) {
+        // 缓存不只信 Zod 外形：字数、排除清单、pass 自洽等跨字段契约也必须重验。
+        // 旧实现命中后跳过 validateOutput，坏缓存会直接返回给调用方。
+        const crossIssue = cachedCheck.success
+          ? spec.validateOutput?.(validatedInput, cachedCheck.data)
+          : null;
+        if (cachedCheck.success && (crossIssue === undefined || crossIssue === null)) {
           const output = cachedCheck.data as TaskContracts[K]['output'];
           // 缓存命中也要把完整正文交给流式回调，UI 才不会停在骨架屏
           if (onDelta !== undefined && spec.streamTextOf !== undefined) {
@@ -302,6 +459,7 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
             durationMs,
             cacheHit: true,
             mock: settings.mockMode,
+            outcome: 'success',
           });
           return {
             task,
@@ -315,7 +473,7 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
             durationMs,
           };
         }
-        // 缓存脏数据（schema 曾变更）：失效后重新生成，避免把 ZodError 抛给调用方。
+        // 缓存脏数据（schema 曾变更或跨字段契约不再成立）：失效后重新生成。
         cache.delete(cacheKey);
       }
     }
@@ -328,9 +486,11 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
     let promptTokens = 0;
     let completionTokens = 0;
     let lastRaw = '';
+    let ledgered = false;
 
     const finish = (output: unknown, responseModel: string): TaskResult<TaskContracts[K]['output']> => {
       const durationMs = now() - startedAt;
+      ledgered = true;
       ledger.record({
         task,
         model,
@@ -339,6 +499,7 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
         durationMs,
         cacheHit: false,
         mock: settings.mockMode,
+        outcome: 'success',
       });
       return {
         task,
@@ -353,9 +514,18 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
       };
     };
 
+    // 总期限覆盖所有尝试、修复与退避；单次尝试还有自己的 60s 上限。
+    const lifetimeSignal = combineSignals(options.signal, totalTimeoutMs);
+    try {
     for (;;) {
       attempts += 1;
-      const signal = combineSignals(options.signal);
+      if (options.signal?.aborted) {
+        throw new LlmError('aborted', task, attempts, 'LLM 请求已取消或超时');
+      }
+      if (lifetimeSignal.aborted) {
+        throw new LlmError('timeout', task, attempts, 'LLM 请求已取消或超时');
+      }
+      const signal = combineSignals(lifetimeSignal, attemptTimeoutMs);
       let response;
       // 只有首轮、且调用方要流式、且任务声明了正文提取器时才走流
       const streamFirstAttempt =
@@ -413,7 +583,16 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
         }
         if (isRetryableTransportError(error) && transportRetries < TRANSPORT_RETRY_LIMIT) {
           transportRetries += 1;
-          await sleep(RETRY_BASE_DELAY_MS * 2 ** (transportRetries - 1));
+          try {
+            await sleep(RETRY_BASE_DELAY_MS * 2 ** (transportRetries - 1), lifetimeSignal);
+          } catch (sleepError) {
+            const sleepAbortCode = classifyAbort(sleepError, lifetimeSignal, options.signal) ??
+              (options.signal?.aborted ? 'aborted' : lifetimeSignal.aborted ? 'timeout' : null);
+            if (sleepAbortCode !== null) {
+              throw new LlmError(sleepAbortCode, task, attempts, 'LLM 请求已取消或超时', { cause: sleepError });
+            }
+            throw sleepError;
+          }
           continue;
         }
         throw new LlmError(
@@ -423,6 +602,14 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
           `LLM 调用失败（${task}）：${errorMessage(error)}`,
           { cause: error },
         );
+      }
+
+      // Provider 可能无视 signal。它在超时/取消后才返回的成功响应绝不能写入缓存或返回。
+      if (options.signal?.aborted) {
+        throw new LlmError('aborted', task, attempts, 'LLM 请求已取消或超时');
+      }
+      if (signal.aborted) {
+        throw new LlmError('timeout', task, attempts, 'LLM 请求已取消或超时');
       }
 
       promptTokens += response.promptTokens;
@@ -466,6 +653,24 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
 
       return finish(outputCheck.data, response.model);
     }
+    } catch (error) {
+      if (!ledgered) {
+        ledgered = true;
+        const errorCode = error instanceof LlmError ? error.code : 'unknown';
+        ledger.record({
+          task,
+          model,
+          promptTokens,
+          completionTokens,
+          durationMs: now() - startedAt,
+          cacheHit: false,
+          mock: settings.mockMode,
+          outcome: errorCode === 'aborted' ? 'aborted' : 'error',
+          errorCode,
+        });
+      }
+      throw error;
+    }
   }
 
   async function run<K extends LlmTaskId>(
@@ -473,7 +678,7 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
     input: TaskContracts[K]['input'],
     options: RunOptions = {},
   ): Promise<TaskResult<TaskContracts[K]['output']>> {
-    return runCore(task, input, options);
+    return startShared(task, input, options);
   }
 
   async function runStream<K extends LlmTaskId>(
@@ -484,7 +689,7 @@ export function createLlmGateway(overrides: Partial<LlmGatewayDeps> = {}): LlmGa
     if (TASK_SPECS[task].streamTextOf === undefined) {
       throw new LlmError('invalid_input', task, 0, `任务 ${task} 不支持流式生成`);
     }
-    return runCore(task, input, options, options.onDelta);
+    return startShared(task, input, options, options.onDelta, true);
   }
 
   return { run, runStream };

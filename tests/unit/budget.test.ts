@@ -82,7 +82,7 @@ describe('token 记账与软预算（OUTLINE §7.1 / §11）', () => {
     expect(status.level).toBe('ok');
   });
 
-  it('缓存命中率 = cacheHits / calls', () => {
+  it('缓存命中率 = cacheHits / 成功完成的调用，失败调用不算命中率分母', () => {
     const status = computeBudgetStatus(
       ledgerWith([
         { task: 'T6', prompt: 10, completion: 10, cacheHit: true },
@@ -94,6 +94,27 @@ describe('token 记账与软预算（OUTLINE §7.1 / §11）', () => {
     expect(status.calls).toBe(3);
     expect(status.cacheHits).toBe(2);
     expect(status.cacheHitRate).toBeCloseTo(2 / 3, 5);
+
+    const ledger = ledgerWith([
+      { task: 'T6', prompt: 10, completion: 10, cacheHit: true },
+      { task: 'T6', prompt: 10, completion: 10, cacheHit: true },
+      { task: 'T5', prompt: 10, completion: 10 },
+    ]);
+    ledger.record({
+      task: 'T5',
+      model: 'test-model',
+      promptTokens: 30,
+      completionTokens: 60,
+      durationMs: 10,
+      cacheHit: false,
+      mock: true,
+      outcome: 'error',
+      errorCode: 'invalid_output',
+    });
+    const withFailure = computeBudgetStatus(ledger, 200_000);
+    expect(withFailure.calls).toBe(4);
+    expect(withFailure.totals.failedCalls).toBe(1);
+    expect(withFailure.cacheHitRate).toBeCloseTo(2 / 3, 5);
   });
 
   it('usageByTask：按 token 总量降序聚合，含缓存命中数', () => {

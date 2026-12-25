@@ -190,7 +190,7 @@ describe('token 记账跨刷新（m01858）', () => {
     ledger.reset();
     ledger.record({ task: 'T3', model: 'mock', promptTokens: 100, completionTokens: 40, durationMs: 5, cacheHit: false, mock: true });
     ledger.record({ task: 'T6', model: 'mock', promptTokens: 10, completionTokens: 0, durationMs: 1, cacheHit: true, mock: true });
-    expect(ledger.totals()).toEqual({ calls: 2, cacheHits: 1, promptTokens: 110, completionTokens: 40 });
+    expect(ledger.totals()).toEqual({ calls: 2, cacheHits: 1, failedCalls: 0, promptTokens: 110, completionTokens: 40 });
     ledger.reset();
     expect(ledger.totals().calls).toBe(0);
   });
