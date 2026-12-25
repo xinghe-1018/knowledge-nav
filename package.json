@@ -1,6 +1,6 @@
 {
   "name": "knowledge-nav",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "type": "module",
   "bin": {
     "knowledge-nav": "launcher/launch.mjs"
