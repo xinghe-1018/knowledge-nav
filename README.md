@@ -97,6 +97,7 @@ npm run dev        # http://localhost:5173
 
 - 以后推送 `v*` tag 会触发 `.github/workflows/publish.yml`：校验 tag 与 `package.json` 版本一致 → `npm ci` → 单测 → 构建 → `npm publish --access public`。也可以在 Actions 里手动 `workflow_dispatch`，输入已有 tag（如 `v0.5.5`）。
 - 使用 npm Trusted Publishing（GitHub OIDC，`id-token: write`），仓库里不需要长期 npm token。首次或更换 workflow 名时，需在 npm 包设置 → Trusted publishing 添加 GitHub Actions：owner `xinghe-1018`、repo `knowledge-nav`、workflow `publish.yml`，并允许直接 `npm publish`。
+- 若日志报 `E404 ... PUT https://registry.npmjs.org/knowledge-nav`，且 OIDC token exchange 失败，先检查 npm Trusted Publisher 的上述三项和「允许直接 npm publish」；`NODE_AUTH_TOKEN` 是 setup-node 的占位值，不代表配置了 npm token。
 - 若该版本已发布，发布步骤会跳过；这个 workflow 不打包 Windows 安装包，也不创建 GitHub Release。
 
 ## 核心交互（对应硬约束）

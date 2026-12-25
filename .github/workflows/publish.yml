@@ -57,6 +57,15 @@ jobs:
         run: npm test
       - name: Build package
         run: npm run build
+      - name: Check GitHub OIDC availability
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "::error::GitHub OIDC request variables are missing; check the workflow-level id-token: write permission."
+            exit 1
+          fi
+          echo "GitHub OIDC request environment is available."
       - name: Publish to npm with trusted publishing
         shell: bash
         run: |
@@ -67,4 +76,4 @@ jobs:
             echo "${name}@${version} is already published; skipping."
             exit 0
           fi
-          npm publish --access public
+          npm publish --access public --loglevel verbose
