@@ -93,6 +93,12 @@ npm run dev        # http://localhost:5173
 | `npm run test:watch` | vitest watch |
 | `npm run test:e2e` | Playwright e2e（76 例；先 `npx playwright install chromium`，或用系统 Edge） |
 
+### 发布到 npm（维护者）
+
+- 以后推送 `v*` tag 会触发 `.github/workflows/publish.yml`：校验 tag 与 `package.json` 版本一致 → `npm ci` → 单测 → 构建 → `npm publish --access public`。也可以在 Actions 里手动 `workflow_dispatch`，输入已有 tag（如 `v0.5.5`）。
+- 使用 npm Trusted Publishing（GitHub OIDC，`id-token: write`），仓库里不需要长期 npm token。首次或更换 workflow 名时，需在 npm 包设置 → Trusted publishing 添加 GitHub Actions：owner `xinghe-1018`、repo `knowledge-nav`、workflow `publish.yml`，并允许直接 `npm publish`。
+- 若该版本已发布，发布步骤会跳过；这个 workflow 不打包 Windows 安装包，也不创建 GitHub Release。
+
 ## 核心交互（对应硬约束）
 - **双入口 + 定向直达**（H1 / H16）：A 自述印象 → 模型抽取 → 小测量确认边界；B 直接选方向 → 小测量（两条路都以第一步所选最深方向为基准，H1 未改）；C 入口「定向直达」输入方向或知识点 → 确认门（复用/新建、粒度、归属方向）→ 直接进内容页，**不强制小测**，确认门「先诊断边界」与内容页「补一次边界诊断」随时可补。
 - **方向逐级细分**（§6.7）：T1 方向分解，depth 上限默认 3（设置 1–4），到叶子停止；禁止「父 label + 后缀」拼造子方向。每个方向点开先出详细说明（T11），确认后再进入下一步。
