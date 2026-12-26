@@ -2,7 +2,7 @@
 
 LLM 驱动的「关键词节点导航」学习助手——先诊断你的认知边界，再由你自主选关键词下钻/发散，形成可导出、可导入续学的个人知识谱系。**纯前端本地 Web 应用，无后端、无遥测，apiKey 只存本机。**
 
-**当前版本 0.5.5**（状态：成品，M0–M13 已交付；0.5.5 合并自动保存写事务、加 LLM 请求去重/取消/总期限与失败记账、流式渲染节流与术语并行加载；0.5.4 把许可证更新为 MITNC-1.0（MIT + NO CLAUDE）并同步 npm 包元数据）。默认 `mockMode = true`，T1–T12 全流程用确定性假数据即可跑通（不烧 token）；接真模型只需在设置页关闭 mock 并填 Base URL / apiKey / Model。
+**当前版本 0.5.6**（状态：成品，M0–M13 已交付；0.5.6 集中修复入口草稿与空自述、四个弹窗的键盘焦点、判断幂等与撤销、候选回看、手机端导航、明暗对比度、成本与报告文案及节点页信息层级等 11 项可用性问题；0.5.5 合并自动保存写事务、加 LLM 请求去重/取消/总期限与失败记账、流式渲染节流与术语并行加载）。默认 `mockMode = true`，T1–T12 全流程用确定性假数据即可跑通（不烧 token）；接真模型只需在设置页关闭 mock 并填 Base URL / apiKey / Model。
 
 ## 界面预览
 
@@ -35,7 +35,7 @@ LLM 驱动的「关键词节点导航」学习助手——先诊断你的认知�
 
 ## 从 npm 安装
 
-npm 上已有 `knowledge-nav` 包；可运行 `npm view knowledge-nav version` 查看已发布的 latest。仓库当前版本为 0.5.5（0.5.4 为许可证与包元数据更新；0.5.5 为本版性能与数据安全修复）。
+npm 上已有 `knowledge-nav` 包；可运行 `npm view knowledge-nav version` 查看已发布的 latest。仓库当前版本为 0.5.6（本版为入口、键盘、移动端、可读性与信息层级的 UX 修复；0.5.5 为性能与数据安全修复）。
 
 ```bash
 npx knowledge-nav          # 直接跑 npm 上的最新版，不装到全局
@@ -55,7 +55,7 @@ npm run dev        # http://localhost:5173
 ```
 
 - 默认 mock 模式：无需 apiKey，入口→细分方向/定向直达→自述/小测→边界报告→关键词节点→候选下钻/刷新→术语弹窗/详细→知识树→书签/错题本→导出/导入 全链路可走。
-- 真模型：设置页关闭 mockMode，填 Base URL（默认 `https://api.deepseek.com`）/ API Key / Model（默认 `deepseek-chat`）。网关走 Vercel AI SDK：默认 `@ai-sdk/deepseek`，自定义端点走 `@ai-sdk/openai-compatible`（OUTLINE §7.1 / §16.1）。内置 9 个厂商预设（DeepSeek / OpenAI / 通义千问 Token Plan / 硅基流动 / 智谱 / Moonshot 等），可拉取模型列表再选。
+- 真模型：设置页关闭「先用示例试试」（mockMode），填 Base URL（默认 `https://api.deepseek.com`）/ API Key / Model（默认 `deepseek-chat`）。网关走 Vercel AI SDK：默认 `@ai-sdk/deepseek`，自定义端点走 `@ai-sdk/openai-compatible`（OUTLINE §7.1 / §16.1）。内置 9 个厂商预设（DeepSeek / OpenAI / 通义千问 Token Plan / 硅基流动 / 智谱 / Moonshot 等），可拉取模型列表再选。
 - 数据持久化在本机 IndexedDB（Dexie）：工作副本自动保存会合并同一轮变更，写库期间发生的变更折叠成下一份最新快照，滚动位置只写视图表；页面隐藏/离开时再触发一次 flush。导出为规范化 JSON（含 SHA-256 校验，**只含学习数据、绝不含 apiKey**），可导入续学。
 
 ### 双击启动（Windows，不用开终端）
@@ -89,13 +89,13 @@ npm run dev        # http://localhost:5173
 | `npm run build` | `tsc --noEmit` + 生产构建（路由级代码分割 + 按包 manualChunks） |
 | `npm run typecheck` | 只做 TypeScript 检查（根 `tsconfig.json`） |
 | `npm run preview` | 预览生产构建 |
-| `npm run test` | vitest 单测（868 例 / 68 文件） |
+| `npm run test` | vitest 单测（883 例 / 70 文件） |
 | `npm run test:watch` | vitest watch |
-| `npm run test:e2e` | Playwright e2e（76 例；先 `npx playwright install chromium`，或用系统 Edge） |
+| `npm run test:e2e` | Playwright e2e（84 例；先 `npx playwright install chromium`，或用系统 Edge） |
 
 ### 发布到 npm（维护者）
 
-- 以后推送 `v*` tag 会触发 `.github/workflows/publish.yml`：校验 tag 与 `package.json` 版本一致 → `npm ci` → 单测 → 构建 → `npm publish --access public`。也可以在 Actions 里手动 `workflow_dispatch`，输入已有 tag（如 `v0.5.5`）。
+- 以后推送 `v*` tag 会触发 `.github/workflows/publish.yml`：校验 tag 与 `package.json` 版本一致 → `npm ci` → 单测 → 构建 → `npm publish --access public`。也可以在 Actions 里手动 `workflow_dispatch`，输入已有 tag（如 `v0.5.6`）。
 - 使用 npm Trusted Publishing（GitHub OIDC，`id-token: write`），仓库里不需要长期 npm token。首次或更换 workflow 名时，需在 npm 包设置 → Trusted publishing 添加 GitHub Actions：owner `xinghe-1018`、repo `knowledge-nav`、workflow `publish.yml`，并允许直接 `npm publish`。
 - 若日志报 `E404 ... PUT https://registry.npmjs.org/knowledge-nav`，且 OIDC token exchange 失败，先检查 npm Trusted Publisher 的上述三项和「允许直接 npm publish」；`NODE_AUTH_TOKEN` 是 setup-node 的占位值，不代表配置了 npm token。
 - 若该版本已发布，发布步骤会跳过；这个 workflow 不打包 Windows 安装包，也不创建 GitHub Release。
@@ -145,11 +145,11 @@ npm run dev        # http://localhost:5173
 - 设置页按 5 个 tab 组织：模型 / 学习 / 数据 / 成本 / 关于（关于里能看版本并检查更新：Web 版查 npm，桌面版查 GitHub Release 且要求有安装包资产）。
 - 已采纳组件（§16）：elkjs / fuse.js / fastest-levenshtein / react-markdown + remark-gfm / @xyflow/react / Dexie / zod / Vercel AI SDK。
 
-## 验收（实测，0.5.5）
-- `tsc --noEmit`：0 错（208 个文件）。
-- `vitest`：**868 例 / 68 文件全绿**（算法单测 + 契约 + 持久化 + 合并冲突 + 别名去重 + 浮窗几何 + 定向直达 + 自动保存合并/取消与去重 + 流式渲染调度 + 500 节点性能压测 + 回归）。
-- `vite build`：通过，44 个 asset（42 js + 2 css，js 合计 4.71 MB，路由与 elk/flow/ai/vendor/dexie 按包分割；React 为生产版）。
-- `Playwright e2e`：**76 例全绿**（双入口/定向直达/细分/测量/候选下钻/刷新交集/回退/术语弹窗与详细/中文 kw 下钻/知识树层级与密度/难度排序/暗色主题/导入冲突/悬浮窗缩放/助手窗/书签与快捷键等）。
+## 验收（实测，0.5.6）
+- `tsc --noEmit`：0 错（217 个文件）。
+- `vitest`：**883 例 / 70 文件全绿**（算法单测 + 契约 + 持久化 + 合并冲突 + 别名去重 + 浮窗几何 + 定向直达 + 自动保存合并/取消与去重 + 流式渲染调度 + 500 节点性能压测 + 入口草稿/幂等判断/成本分组等回归）。
+- `vite build`：通过，46 个 asset（44 js + 2 css，js 合计 4.73 MB，路由与 elk/flow/ai/vendor/dexie 按包分割；React 为生产版）。
+- `Playwright e2e`：**84 例全绿**（双入口/定向直达/细分/测量/候选下钻/刷新交集/回退/术语弹窗与详细/中文 kw 下钻/知识树层级与密度/难度排序/暗色主题/导入冲突/悬浮窗缩放/助手窗/书签与快捷键，以及入口草稿、弹窗焦点、幂等判断、移动端和对比度等回归）。
 - 前端目检：纸白+墨黑+语义多色，暗色 `data-theme` 生效，空/错/加载三态齐全，全键盘可达 + skip-link。
 
 ## 里程碑进度
@@ -170,7 +170,7 @@ npm run dev        # http://localhost:5173
 - [x] M13 定向直达：入口紧凑卡 + 确认门 + 内容页补测提示（H16，0 新 LLM 任务）
 
 ## 已知边界
-- **桌面安装包仍是 0.5.3**：0.5.4 仅许可证与包元数据更新；0.5.5 是 npm/源码版本，包含性能与数据安全修复，但没有重打桌面安装包。需要最新行为请用 npm 版或源码（以 npm 实际 latest 为准），安装包重打仍走下面的手动流程。
+- **桌面安装包仍是 0.5.3**：0.5.4 至 0.5.6 是 npm/源码版本，包含许可证与包元数据、性能/数据安全及 UX 修复，但没有重打桌面安装包。需要最新行为请用 npm 版或源码（以 npm 实际 latest 为准），安装包重打仍走下面的手动流程。
 - **安装包发布靠手动**：每次发版要自己 `npm run dist:win` 再把 exe 传到 Releases（本仓库没有 CI 自动打包）。
 - 真 DeepSeek / 千问冒烟需用户自己的 apiKey（本仓库不含密钥，验收全程 mock）。
 - elkjs 打包体积较大（~1.4 MB，仅知识树页加载）；后续可换更轻布局或 wasm。
