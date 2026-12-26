@@ -3,6 +3,8 @@
 风格：**Minimalism & Swiss**（干净 / 留白 / 网格 / 高对比 / 几何无衬线 / 单一强调色）。
 基调由 OUTLINE §3.2 固定，状态色由 §9.6 固定；本文件是落码后的 token 速查，供 M1–M3 复用。
 
+> 历史沿革：下文保留了多轮视觉改版的原始口径。**当前交互与动效以文末《动效语言 v2》为准**；与其冲突的旧条目（如「禁路由动画」「hover 200ms」「斜纹流动」）已被替代，不再照做。
+
 ## 色板（src/index.css @theme）
 | token | 值 | 用途 |
 |---|---|---|
@@ -114,3 +116,44 @@ E 晨雾玻璃为底，叠加克制的游戏隐喻（只读展示层）：
 - 动效：peel-in 200ms（偶发容器一次）；XP 斜纹流动（内层 transform）+ count-up 300ms；整批刷新 opacity 160ms；升难 pip pop 220ms（--ease-pop）。
 - 门控：键盘/高频面零位移零 stagger；保留 stagger 非均匀间隔；reduced-motion 全降级；禁 transition:all 与路由动画；入场不阻塞交互。
 - 缓动 token：--ease-out (.23,1,.32,1) / --ease-in-out (.77,0,.175,1) / --ease-drawer (.32,.72,0,1) / --ease-pop (.34,1.56,.64,1)。
+
+## 动效语言 v2（2026-12-26，按状态变化统一）
+
+目标：**轻、快、跟手，且解释状态从哪来、到哪去**。动效不是装饰层；没有变化的页面不演戏。
+CSS token 在 `src/index.css @theme`，JS 镜像在 `src/lib/motion.ts`，两处必须同值。
+
+| 层级 | 时长 | 曲线 | 用途 |
+|---|---|---|---|
+| fast | 120ms | `--ease-out` `cubic-bezier(.23,1,.32,1)` | 悬停/按压、描边与文字变色、图标旋转 |
+| base | 180ms | 同上 | 弹出层、模态、内容卡、提示条、路由淡入；数值 count-up 使用 240ms |
+| slow | 240ms | 同上 | 抽屉滑入、列表/报告错峰落位、进度条与计数归位 |
+| exit | 120ms | 同上 | 所有可关闭浮层、模态、抽屉的退场；比入场短，不等它演完 |
+| drawer | — | `--ease-drawer` `cubic-bezier(.32,.72,0,1)` | 全高侧抽屉的滑入/滑出，与页面内小弹层分开 |
+
+### 状态 → 动作
+
+| 状态变化 | 做法 | 不做什么 |
+|---|---|---|
+| 出现：模态 / 弹出层 / 悬浮详情 | opacity 0→1 + scale .96→1，180ms，origin 随触发方向（弹层左上、模态居中、浮球中心） | 不 overshoot；不做弹跳（`--ease-pop` 已改为无回弹 `cubic-bezier(.22,1,.36,1)`） |
+| 消失 | opacity→0 + scale→.97，120ms；弹出层与模态在同一 DOM 节点上退场 | 不瞬间闪没；不在退场时移动布局或让焦点归还抖动 |
+| 可反转（再次打开） | 退出计时器取消，同一个节点从当前帧回入场；`usePresence` 管计时，React 只负责 mounted/closing | 不重建、不重复初始化、不塞第二个弹层 |
+| 模态关闭 | `ModalDismissContext` 统一延迟 120ms 调父级 onClose；Esc、遮罩、取消按钮同路；焦点陷阱/恢复沿用 | 确认成功、数据立即状态切换仍立即结算，不为了动画延迟写数据 |
+| 到位：整页出现 | main 只做 opacity .78→1，180ms（WAAPI，仅路由变化；StrictMode 用 lastRoute ref 防重播） | 不动 transform：避免 fixed 子层重新以 main 为包含块；不按页面树整棵重挂；不反复重播 |
+| 到位：内容正文 / 列表 / 报告 | 外层容器整体 kn-rise：opacity + translateY(6px)，240ms（卡片间固定延迟，封顶 160ms）；报告几张大卡用父级 kn-stagger，子卡不再重复 peel | 流式 Markdown 的每个块不各自入场；同一容器不同时挂两层动画 |
+| 换内容 / 换标签 | key 改变才重挂 + `kn-crossfade` 180ms；入口第 1↔2 步各用独立 key + peel，内容重新入场但不丢失父级输入状态 | 文本微调不触发整页闪；不重播已经播放的消息 |
+| 出现：用户/助手新消息 | 只有新 id 才加 anim-rise，240ms；计时结束后移除类；重开窗口/流式续写/历史消息都不重播 | 不让整个消息列表每次状态变化都浮起来 |
+| 移动：抽屉 | transform translateX(100%)↔0；opacity 遮罩 0↔1；240ms；常驻 DOM，`aria-hidden` + pointer-events 控制 | 不 delay、不改 width/left；初始进入不重挂 DOM |
+| 大小/进度 | XP 条、分布条用 transform: scaleX() + origin-left + 240ms；数值 count-up 用 rAF，240ms | 不每帧改 width/left/top/height 触发 layout；数字不在减少动态时慢慢跳 |
+| 图标 | 下箭头 rotate 180° 120ms；难度叶形 pip 只从 .72→1；不旋转+过冲 | 不做持续摇晃、悬浮转圈 |
+| 悬停 / 按下 | .pressable 按下 scale(.98) 120ms；卡片/胶囊最多上浮 1px，180ms/120ms；移入移出同一曲线 | 不 `transition: all`；不悬停回弹；触屏/减少动态不位移（胶囊 hover 只在 hover:hover + pointer:fine） |
+| 加载 | spinner 1.4s 线性循环；骨架 pulse 1.8s，每次加载只使用这一种 | 不让普通内容脉冲；加载完立即撤掉 |
+| 出错/回执 | 已有同处文字状态立即更新；出现的内容块用 anim-rise；错误不玩抖动 | 不让错误重要信息等动画后才可读；不 popup 连发 |
+
+### 硬规则
+- 只对 `transform` / `opacity` 做连续动画；颜色、边框等只做 120ms 状态反馈；不在高频输入（打字、流式文字、树拖拽、窗口拖动/缩放）上挂位移或过渡。FloatingWindow 拖拽/缩放直接写几何，不走动画。
+- 不用整页包裹 transform，不改主内容布局；`prefers-reduced-motion` 用 `useSyncExternalStore` 实时订阅，中途切系统设置立即生效，不只首屏判断。
+- 减少动态时：CSS 全局把 animation/transition 压到 0.01ms（只有 spinner 保留 1.4s 生命状态）、去掉 hover/按压位移；JS `usePresence` 直接卸载不走退场、路由 WAAPI 不调用、count-up 直接显示终值、显式滚动改即时（`scrollBehavior()`）。OS 设置改变后不需要刷新。
+- 可打断优先于「播完」：可关闭浮层的关闭共用同一个 requestClose；再次打开取消退出计时；数据提交不等待退场。
+- 60fps 不是靠更长时长：慢帧先查是否触发 layout/主线程，而不是加 `will-change` 或延长动画。
+- 动效验收：`tests/e2e/ux-fixes.spec.ts`（焦点/inert/焦点归还）、`tests/e2e/ux-p1.spec.ts`、`tests/e2e/motion.spec.ts`（token、反转、WAAPI、减少动态）。真实浏览器用 Edge headless。
+  运行：`npm run build` → `npm run preview -- --host 127.0.0.1 --port 4173` → `npx playwright test --config playwright.acceptance.config.ts tests/e2e/motion.spec.ts --reporter=line`。

@@ -1,7 +1,7 @@
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
-import { Modal } from '@/components/ui/Modal';
+import { Modal, useModalDismiss } from '@/components/ui/Modal';
 import type { MergeConflict } from '@/services/persistence/mergeEngine';
 import type { ExportBundle } from '@/types';
 import { countOf } from './shared';
@@ -36,6 +36,20 @@ export function ImportDialog({
 }: ImportDialogProps) {
   return (
     <Modal labelledBy="import-dialog-title" onClose={onCancel} returnFocusTo={returnFocusTo}>
+      <ImportDialogBody
+        bundle={bundle} fileName={fileName} busy={busy} mergeReview={mergeReview} nodes={nodes}
+        onBackToConfirm={onBackToConfirm} onStartMerge={onStartMerge} onConfirmMerge={onConfirmMerge}
+        onOverwrite={onOverwrite} onPickResolution={onPickResolution}
+      />
+    </Modal>
+  );
+}
+
+function ImportDialogBody({
+  bundle, fileName, busy, mergeReview, nodes, onBackToConfirm, onStartMerge, onConfirmMerge, onOverwrite, onPickResolution,
+}: Omit<ImportDialogProps, 'onCancel' | 'returnFocusTo'>) {
+  const dismiss = useModalDismiss();
+  return (
       <Card className="anim-pop relative z-10 w-full max-w-md shadow-pop">
         {mergeReview !== null ? (
           <>
@@ -50,8 +64,8 @@ export function ImportDialog({
                   <div key={key} className="rounded-md border border-line p-2">
                     <div className="mb-1.5 text-sm font-medium">{label} · {conflict.field === 'mastery' ? '掌握度' : '置信度'}</div>
                     <div className="flex gap-2">
-                      <button type="button" onClick={() => onPickResolution(key, 'local')} aria-pressed={choice === 'local'} className={'flex-1 rounded border px-2 py-1 text-xs ' + (choice === 'local' ? 'border-accent bg-accent/10 text-accent' : 'border-line text-ink-soft')}>本地：{String(conflict.local)}</button>
-                      <button type="button" onClick={() => onPickResolution(key, 'incoming')} aria-pressed={choice === 'incoming'} className={'flex-1 rounded border px-2 py-1 text-xs ' + (choice === 'incoming' ? 'border-accent bg-accent/10 text-accent' : 'border-line text-ink-soft')}>导入：{String(conflict.incoming)}</button>
+                      <button type="button" onClick={() => onPickResolution(key, 'local')} aria-pressed={choice === 'local'} className={'flex-1 rounded border px-2 py-1 text-xs transition-colors duration-[var(--motion-fast)] ' + (choice === 'local' ? 'border-accent bg-accent/10 text-accent' : 'border-line text-ink-soft')}>本地：{String(conflict.local)}</button>
+                      <button type="button" onClick={() => onPickResolution(key, 'incoming')} aria-pressed={choice === 'incoming'} className={'flex-1 rounded border px-2 py-1 text-xs transition-colors duration-[var(--motion-fast)] ' + (choice === 'incoming' ? 'border-accent bg-accent/10 text-accent' : 'border-line text-ink-soft')}>导入：{String(conflict.incoming)}</button>
                     </div>
                   </div>
                 );
@@ -78,13 +92,12 @@ export function ImportDialog({
               })()}
             </ul>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={onCancel}>取消</Button>
+              <Button variant="ghost" size="sm" onClick={dismiss}>取消</Button>
               <Button variant="secondary" size="sm" loading={busy} onClick={onStartMerge}>合并导入</Button>
               <Button variant="primary" size="sm" loading={busy} onClick={onOverwrite}>覆盖导入</Button>
             </div>
           </>
         )}
       </Card>
-    </Modal>
   );
 }

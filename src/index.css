@@ -5,7 +5,7 @@
  * 风格：cozy 营地手账（G3 视觉 + 动效包 A）：暖纸底 + 点阵格纹 + 2px 墨边贴纸与硬投影。
  * 注意「墨」是橄榄绿（#33402e）不是纯黑，纸是米黄（#f6efdf）不是纯白——主题名因此叫「暖纸 / 夜营」。
  * 语义多色角色不变：天蓝=概念/导航、青=下钻/行动、琥珀=误区/提醒、玫红=延伸思考、绿=掌握/下一步；
- * 胶囊 rounded-full 用于标签/术语/关键词/编号/按钮；仍禁 AI 紫渐变与路由动画。
+ * 胶囊 rounded-full 用于标签/术语/关键词/编号/按钮；无 AI 紫渐变；路由只做很短的到达淡入，不搬动整页。
  */
 @theme {
   --color-paper: #f6efdf;
@@ -61,31 +61,40 @@
   --shadow-card: 0 4px 0 var(--color-shadow);
   --shadow-pop: 0 6px 0 var(--color-shadow);
 
-  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+  --animate-pulse-soft: pulse-soft 1.8s ease-in-out infinite;
+
+  /* One timing scale, mirrored in src/lib/motion.ts for JS-driven transitions. */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 240ms;
+  --motion-exit: 120ms;
+  /* Tailwind 的 transition-colors 等工具类也落在同一套时长与曲线上。 */
+  --default-transition-duration: var(--motion-fast);
+  --default-transition-timing-function: var(--ease-out);
 
   /* 自定义缓动（内置 easing 偏软，缺乏"有意图"的收尾） */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-pop: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* ── 克制动效包（Emil 频率门控）：只用于偶发/反馈/状态，不做路由与键盘动画 ── */
-@keyframes kn-peel { from { opacity: 0; transform: translateY(8px) rotate(-0.6deg); } to { opacity: 1; transform: none; } }
-@keyframes kn-sweep { to { background-size: 100% 100%; } }
+/* ── 克制动效包（Emil 频率门控）：只用于偶发/反馈/状态；路由只淡入，不为键盘输入做位移动效 ── */
+@keyframes kn-peel { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes kn-draw { to { stroke-dashoffset: 0; } }
 @keyframes kn-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes kn-pip { from { transform: rotate(-45deg) scale(0.4); } to { transform: rotate(-45deg) scale(1); } }
+@keyframes kn-fade-out { to { opacity: 0; } }
+@keyframes kn-pip { from { transform: rotate(-45deg) scale(0.72); opacity: 0.55; } to { transform: rotate(-45deg) scale(1); opacity: 1; } }
 @keyframes kn-pop { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes kn-pop-out { to { opacity: 0; transform: scale(0.97); } }
 @keyframes kn-drawer { from { transform: translateX(100%); } to { transform: translateX(0); } }
 @keyframes kn-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes kn-fade { from { opacity: 0; } to { opacity: 1; } }
 @layer components {
   /*
    * 知识树「按缩放显示标签」（用户 m05020：缩小的时候不用显示每个知识点的名字，放大后再显示）。
    * 缩小到 62% 以下只留彩色圆点；放大回来、或把鼠标停在某个点上，名字淡入。
    */
-  .kn-tree-canvas .kn-tree-label { transition: opacity 140ms var(--ease-out); }
+  .kn-tree-canvas .kn-tree-label { transition: opacity var(--motion-fast) var(--ease-out); }
   /*
    * 标签的「文字光晕」（用户 m05705「线穿过标签文字」→ m05970「这个线怎么是断的，背景问题吧」）。
    * 早先给标签垫了一块不透明底衬，虽然挡住了穿过的连线，但也在点阵画布上留下一个色块、
@@ -110,7 +119,7 @@
    * 0.7 会盖掉这里的 opacity: 0，导致缩小时名字没了、刻度还亮着。
    * 所以弱化档也写成本层的类（.kn-tree-diff-dim），隐藏规则的选择器权重更高，能压过它。
    */
-  .kn-tree-canvas .kn-tree-diff { transition: opacity 140ms var(--ease-out); }
+  .kn-tree-canvas .kn-tree-diff { transition: opacity var(--motion-fast) var(--ease-out); }
   .kn-tree-canvas .kn-tree-diff-dim { opacity: 0.7; }
   .kn-tree-canvas[data-labels='off'] .kn-tree-diff { opacity: 0; }
   .kn-tree-canvas[data-labels='off'] .react-flow__node:hover .kn-tree-diff { opacity: 1; }
@@ -126,7 +135,7 @@
   }
   .kn-tree-flash {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 55%, transparent);
-    animation: kn-tree-flash-ring 900ms var(--ease-out) 3;
+    animation: kn-tree-flash-ring var(--motion-slow) var(--ease-out) 3;
   }
   /**
    * 悬停强调环（m10313）：被悬停的点自己也要亮一下。
@@ -170,45 +179,54 @@
   }
 
   /* 弹层/模态：从触发点或中心缩放进入 */
-  .anim-pop { animation: kn-pop 200ms var(--ease-out) both; }
-  .anim-pop-sm { animation: kn-pop 160ms var(--ease-out) both; }
+  .anim-pop { animation: kn-pop var(--motion-base) var(--ease-out) both; }
+  .anim-pop-sm { animation: kn-pop var(--motion-base) var(--ease-out) both; transform-origin: top left; }
   /* 抽屉：右侧滑入 */
-  .anim-drawer { animation: kn-drawer 280ms var(--ease-drawer) both; }
+  .anim-drawer { animation: kn-drawer var(--motion-slow) var(--ease-drawer) both; }
   /* 内容/消息：轻微上浮淡入（防突兀） */
-  .anim-rise { animation: kn-rise 240ms var(--ease-out) both; }
-  .anim-fade { animation: kn-fade 180ms var(--ease-out) both; }
+  .anim-rise { animation: kn-rise var(--motion-slow) var(--ease-out) both; }
+  .anim-fade { animation: kn-fade var(--motion-base) var(--ease-out) both; }
+  /* Dismissible surfaces share enter/exit curves. The exit starts on the next frame
+     and reads as the same object leaving, not a different element flashing away. */
+  .kn-popover { animation: kn-pop var(--motion-base) var(--ease-out) both; transform-origin: top left; }
+  .kn-popover[data-state='closing'] { animation: kn-pop-out var(--motion-exit) var(--ease-out) both; pointer-events: none; }
+  .kn-modal[data-state='closing'] { pointer-events: none; }
+  .kn-modal[data-state='closing'] > .anim-pop { animation: kn-pop-out var(--motion-exit) var(--ease-out) both; }
+  .kn-modal[data-state='closing'] > .anim-fade { animation: kn-fade-out var(--motion-exit) var(--ease-out) both; }
   /* 按压反馈：界面"听见"了点击 */
-  .pressable { transition: transform 120ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), box-shadow 150ms var(--ease-out); }
+  .pressable { transition: transform var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out); }
   .pressable:active { transform: scale(0.98); }
   /* A·手账营地动效包（2026-12-08 用户定 A）：peel 入场 / 荧光笔扫过 / 手绘下划线 / 斜纹流动 / 交叉淡入 / pip pop */
-  .peel-in { animation: kn-peel 200ms var(--ease-out) both; }
-  .sweep-accent, .sweep-teal { background-color: transparent; background-repeat: no-repeat; background-position: 0 60%; background-size: 0% 100%; animation: kn-sweep 240ms var(--ease-out) 120ms forwards; }
+  .peel-in { animation: kn-peel var(--motion-base) var(--ease-out) both; }
+  /* 荧光笔底纹现在一次画好：它是已完成内容的标记，不需要每块重新「刷」一遍造成重绘。 */
+  .sweep-accent, .sweep-teal { background-color: transparent; background-repeat: no-repeat; background-position: 0 60%; background-size: 100% 100%; }
   .sweep-accent { background-image: linear-gradient(100deg, transparent 0 2%, var(--color-accent-soft) 2% 98%, transparent 98%); }
   .sweep-teal { background-image: linear-gradient(100deg, transparent 0 2%, var(--color-teal) 2% 98%, transparent 98%); }
   .kn-uline { position: absolute; left: 0; bottom: -4px; width: 100%; height: 8px; overflow: visible; }
-  .kn-uline path { stroke-dasharray: 130; stroke-dashoffset: 130; animation: kn-draw 320ms var(--ease-out) 250ms forwards; }
+  .kn-uline path { stroke-dasharray: 130; stroke-dashoffset: 130; animation: kn-draw var(--motion-slow) var(--ease-out) forwards; }
   .xp-stripe { position: absolute; inset: 0; background: repeating-linear-gradient(45deg, var(--xp-c) 0 8px, color-mix(in srgb, var(--xp-c) 65%, var(--color-paper)) 8px 16px); }
-  .kn-crossfade { animation: kn-fade 160ms var(--ease-out) both; }
-  .pip-pop { animation: kn-pip 220ms var(--ease-pop) both; }
+  .kn-crossfade { animation: kn-fade var(--motion-base) var(--ease-out) both; }
+  .pip-pop { animation: kn-pip var(--motion-base) var(--ease-out) both; }
   .kn-note { font-family: KaiTi, STKaiti, "Kaiti SC", cursive; }
   /* 胶囊 hover：轻微上浮，"拿得起"的手感 */
-  .capsule { transition: transform 150ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out); }
-  .capsule:hover { transform: translateY(-1px); }
+  .capsule { transition: transform var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out); }
+  @media (hover: hover) and (pointer: fine) {
+    .capsule:hover { transform: translateY(-1px); }
+  }
   /* 正文内联胶囊的光学对齐：vertical-align: middle 按 x-height 居中，中文方块字的墨迹中心比这个基准高约 1.5px，
      胶囊不加补偿就会在整行字里"沉"下去（用户 2026-12-08 m02837「这些胶囊有点歪」实测 Δ=+1.67px，见 OUTLINE §12.al）。
      用 position+top 而不是 transform：transform 已被 hover 上浮占用，混用会让 hover 时跳得更狠。 */
   .kn-capsule { position: relative; top: -1.5px; }
   /* 列表/章节交错上浮：一批内容"落"到纸上，而不是整块砸出来 */
-  .kn-stagger > * { animation: kn-rise 260ms var(--ease-out) both; }
-  /* 非均匀间隔（choreograph：均匀 stagger 读作"滴答"而非编排） */
-  .kn-stagger > *:nth-child(2) { animation-delay: 50ms; }
-  .kn-stagger > *:nth-child(3) { animation-delay: 110ms; }
-  .kn-stagger > *:nth-child(4) { animation-delay: 160ms; }
-  .kn-stagger > *:nth-child(5) { animation-delay: 200ms; }
-  .kn-stagger > *:nth-child(6) { animation-delay: 230ms; }
-  .kn-stagger > *:nth-child(7) { animation-delay: 260ms; }
-  .kn-stagger > *:nth-child(8) { animation-delay: 280ms; }
-  .kn-stagger > *:nth-child(n+9) { animation-delay: 300ms; }
+  .kn-stagger > * { animation: kn-rise var(--motion-slow) var(--ease-out) both; }
+  /* 同一组里错开一点点即可；索引越靠后越快归位，整组最迟 160ms。 */
+  .kn-stagger > *:nth-child(2) { animation-delay: 30ms; }
+  .kn-stagger > *:nth-child(3) { animation-delay: 60ms; }
+  .kn-stagger > *:nth-child(4) { animation-delay: 85ms; }
+  .kn-stagger > *:nth-child(5) { animation-delay: 105ms; }
+  .kn-stagger > *:nth-child(6) { animation-delay: 125ms; }
+  .kn-stagger > *:nth-child(7) { animation-delay: 140ms; }
+  .kn-stagger > *:nth-child(n+8) { animation-delay: 160ms; }
   /* 营地贴纸：2px 墨边 + 硬投影（G3 cozy） */
   .sticker { border-width: 2px; border-color: color-mix(in srgb, var(--color-ink) 70%, transparent); }
   /* XP 条斜纹填充 */
@@ -232,7 +250,6 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
-    scroll-behavior: smooth;
     /* 顶栏是 sticky 悬浮胶囊：锚点/键盘聚焦滚动要在它下方留出位置，别把目标行藏在栏下面 */
     scroll-padding-top: 6.5rem;
   }
@@ -283,9 +300,14 @@
     html { scroll-behavior: auto; }
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
+      animation-delay: 0ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
+      transition-delay: 0ms !important;
     }
+    .capsule:hover, .pressable:active { transform: none; }
+    /* A loading spinner is the only moving thing that still conveys live state. */
+    .animate-spin { animation-duration: 1.4s !important; animation-iteration-count: infinite !important; animation-timing-function: linear !important; }
   }
 }
 

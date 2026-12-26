@@ -403,7 +403,8 @@ export function MarkdownView({
     },
   }), [navigate]);
 
-  // 正文只在内容变化时重新解析（react-markdown 解析开销大，且重建会让入场动效重放）
+  // 正文只在内容变化时重新解析（react-markdown 解析开销大）。这里不做逐块入场：
+  // 流式输出或追问刷新时会反复重放，阅读中的正文应当稳定，动效留给「新内容到达」的外层容器。
   const rendered = useMemo(
     () => (
       <Markdown remarkPlugins={[remarkGfm]} components={components} urlTransform={(url) => url}>
@@ -413,5 +414,5 @@ export function MarkdownView({
     [content, components],
   );
 
-  return <div className={['kn-stagger', className ?? ''].join(' ')}>{rendered}</div>;
+  return <div className={className}>{rendered}</div>;
 }

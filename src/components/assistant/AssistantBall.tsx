@@ -12,6 +12,7 @@ import { FLOATING_MARGIN, clampRect } from '@/components/floating/geometry';
 import { Icon } from '@/components/ui/Icon';
 import { useAssistantStore } from '@/stores/assistantStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { usePresence } from '@/lib/motion';
 
 /** 球位置（localStorage；只是使用习惯，不参与导出）。 */
 const POSITION_KEY = 'knowledge-nav.assistant.ball';
@@ -89,6 +90,7 @@ export function AssistantBall() {
   const [position, setPosition] = useState<BallPosition | undefined>(readSavedPosition);
   const dragRef = useRef<DragState | null>(null);
   const suppressClickRef = useRef(false);
+  const presence = usePresence(visible);
 
   // 视口变化：48/56 切换 + 把记忆位置夹回可视区（窗口缩小后别把球留在屏幕外）。
   useEffect(() => {
@@ -101,7 +103,7 @@ export function AssistantBall() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  if (!visible) return null;
+  if (!presence.mounted) return null;
 
   const toggle = (): void => setOpen(!open);
 
@@ -160,39 +162,44 @@ export function AssistantBall() {
   };
 
   return (
-    <button
-      type="button"
-      aria-label={open ? '关闭学习助手' : '打开学习助手'}
-      aria-expanded={open}
-      aria-haspopup="dialog"
-      title="学习助手（Alt+Q）"
-      data-assistant-ball="true"
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      onClick={handleClick}
-      className="pressable fixed z-[44] flex touch-none cursor-grab items-center justify-center rounded-full border-2 border-ink/85 bg-surface text-ink shadow-pop active:cursor-grabbing"
+    <div
+      className="kn-popover fixed z-[44]"
+      data-state={presence.closing ? 'closing' : 'open'}
       style={
         position === undefined
-          ? { right: 24, bottom: 24, width: size, height: size }
-          : { left: position.x, top: position.y, width: size, height: size }
+          ? { right: 24, bottom: 24, width: size, height: size, transformOrigin: '50% 50%' }
+          : { left: position.x, top: position.y, width: size, height: size, transformOrigin: '50% 50%' }
       }
     >
-      <Icon name="message" size={Math.round(size * 0.4)} />
-      {unread && !open ? (
-        <span
-          aria-hidden="true"
-          className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-surface bg-warning animate-pulse-soft"
-        />
-      ) : null}
-      {busy ? (
-        <span
-          aria-hidden="true"
-          title="正在回答…"
-          className="absolute -bottom-0.5 -left-0.5 h-2.5 w-2.5 rounded-full bg-teal animate-pulse-soft"
-        />
-      ) : null}
-    </button>
+      <button
+        type="button"
+        aria-label={open ? '关闭学习助手' : '打开学习助手'}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        title="学习助手（Alt+Q）"
+        data-assistant-ball="true"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onClick={handleClick}
+        className="pressable flex h-full w-full touch-none cursor-grab items-center justify-center rounded-full border-2 border-ink/85 bg-surface text-ink shadow-pop active:cursor-grabbing"
+      >
+        <Icon name="message" size={Math.round(size * 0.4)} />
+        {unread && !open ? (
+          <span
+            aria-hidden="true"
+            className="anim-pop absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-surface bg-warning animate-pulse-soft"
+          />
+        ) : null}
+        {busy ? (
+          <span
+            aria-hidden="true"
+            title="正在回答…"
+            className="anim-fade absolute -bottom-0.5 -left-0.5 h-2.5 w-2.5 rounded-full bg-teal animate-pulse-soft"
+          />
+        ) : null}
+      </button>
+    </div>
   );
 }

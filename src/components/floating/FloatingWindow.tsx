@@ -43,6 +43,8 @@ export interface FloatingWindowProps {
   resizable?: boolean;
   /** 记住尺寸的键（如 'detail' / 'assistant'）。不传则不跨开窗记忆。 */
   sizeKey?: string;
+  /** 窗口正在退场：保留原位置的最后一帧，等退出动效走完再卸载。 */
+  closing?: boolean;
   minWidth?: number;
   minHeight?: number;
   children: ReactNode;
@@ -67,6 +69,7 @@ export function FloatingWindow({
   busy = false,
   resizable = true,
   sizeKey,
+  closing = false,
   minWidth = MIN_FLOATING_WIDTH,
   minHeight = MIN_FLOATING_HEIGHT,
   children,
@@ -224,10 +227,11 @@ export function FloatingWindow({
       data-floating-window={title}
       tabIndex={-1}
       className={[
-        'anim-pop-sm fixed flex flex-col overflow-hidden rounded-lg border-2 border-ink/85 bg-surface',
+        'kn-popover fixed flex flex-col overflow-hidden rounded-lg border-2 border-ink/85 bg-surface',
         dragging || resizing ? 'select-none' : '',
       ].join(' ')}
-      style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex }}
+      data-state={closing ? 'closing' : 'open'}
+      style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex, transformOrigin: '50% 40%' }}
     >
       <div
         onPointerDown={onPointerDown}

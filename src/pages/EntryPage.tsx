@@ -32,6 +32,7 @@ import { entryRefreshShortcut, generateSubDirections } from '@/services/directio
 import type { SubDirectionBatch } from '@/services/directionEngine';
 import { LlmError } from '@/services/llm';
 import { clearEntryDraft, readEntryDraft, saveEntryDraft } from '@/lib/entryDraft';
+import { scrollBehavior } from '@/lib/motion';
 import type { IconName } from '@/components/ui/Icon';
 
 /** 方向胶囊图标：按学科给一枚营地路标（未知方向兜底 compass）。 */
@@ -484,7 +485,7 @@ export function EntryPage() {
   const hasTargetPending = targetPending !== null;
   useEffect(() => {
     if (!hasTargetPending) return;
-    document.querySelector('[data-target-confirm]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    document.querySelector('[data-target-confirm]')?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() });
   }, [hasTargetPending]);
 
   // 详情门：点胶囊只开详情，确认后才写路径（认知状态仍只在测量/标记时写）
@@ -524,7 +525,7 @@ export function EntryPage() {
       <WizardSteps step={step} onBack={() => setStep(1)} />
 
       {step === 1 ? (
-        <Card className="peel-in">
+        <Card key="entry-step-1" className="peel-in">
           <div className="mb-1 flex items-center justify-between gap-3">
             <h2 className="text-base font-semibold">第 1 步 · 选方向</h2>
             {direction ? <Badge tone="accent" icon={<Icon name="compass" size={12} />}>{direction}</Badge> : null}
@@ -629,7 +630,7 @@ export function EntryPage() {
           </div>
         </Card>
       ) : (
-        <Card className="flex flex-col">
+        <Card key="entry-step-2" className="peel-in flex flex-col">
           <div className="mb-1 flex items-center justify-between gap-3">
             <h2 className="text-base font-semibold">第 2 步 · 诊断知识边界</h2>
             <Button size="sm" variant="ghost" icon={<Icon name="arrow-left" size={14} />} onClick={() => setStep(1)}>上一步</Button>

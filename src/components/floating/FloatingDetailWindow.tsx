@@ -11,6 +11,7 @@ import { useBookmarkStore } from '@/stores/bookmarkStore';
 import { useCognitionStore } from '@/stores/cognitionStore';
 import type { NodeContent } from '@/types';
 import { createStreamRenderScheduler, type StreamRenderScheduler } from '@/lib/streamRenderScheduler';
+import { MOTION, useReducedMotion } from '@/lib/motion';
 
 /**
  * 悬浮详细窗（M8.1，OUTLINE-NEXT §4）：右键术语/知识点就地看内容，**不导航、不压栈**。
@@ -63,6 +64,23 @@ export function FloatingDetailWindow({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const reducedMotion = useReducedMotion();
+  const [closing, setClosing] = useState(false);
+  const closeTimer = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  useEffect(() => () => {
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+  }, []);
+  const requestClose = () => {
+    if (closing) return;
+    if (reducedMotion) {
+      onClose();
+      return;
+    }
+    setClosing(true);
+    closeTimer.current = window.setTimeout(() => onCloseRef.current(), MOTION.exit);
+  };
   const alive = useRef(true);
   // 用稳定的 key 做依赖：spec 是每次渲染新建的对象，直接进 deps 会无限重载
   const specKey = spec.kind === 'term' ? 'term:' + spec.termKey + ':' + spec.context : 'node:' + spec.nodeId;
@@ -267,7 +285,8 @@ export function FloatingDetailWindow({
       ariaLabel={spec.kind === 'term' ? '术语：' + title : title}
       sizeKey="detail"
       zIndex={45 + (stackIndex % 3)}
-      onClose={onClose}
+      onClose={requestClose}
+      closing={closing}
       busy={busy}
       headerExtra={tabBar}
       footer={
@@ -288,11 +307,13 @@ export function FloatingDetailWindow({
           >
             {bookmarked ? '已收藏' : '收藏'}
           </Button>
-          <Button size="sm" variant="ghost" onClick={onClose}>关闭</Button>
+          <Button size="sm" variant="ghost" onClick={requestClose}>关闭</Button>
         </div>
       }
     >
-      {spec.kind === 'term' && tab === 'brief' ? briefBody : detailBody}
+      <div key={specKey + ':' + tab} className="kn-crossfade" role={spec.kind === 'term' ? 'tabpanel' : undefined}>
+        {spec.kind === 'term' && tab === 'brief' ? briefBody : detailBody}
+      </div>
     </FloatingWindow>
   );
 }

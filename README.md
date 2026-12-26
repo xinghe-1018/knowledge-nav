@@ -91,7 +91,7 @@ npm run dev        # http://localhost:5173
 | `npm run preview` | 预览生产构建 |
 | `npm run test` | vitest 单测（883 例 / 70 文件） |
 | `npm run test:watch` | vitest watch |
-| `npm run test:e2e` | Playwright e2e（84 例；先 `npx playwright install chromium`，或用系统 Edge） |
+| `npm run test:e2e` | Playwright e2e（86 例；先 `npx playwright install chromium`，或用系统 Edge） |
 
 ### 发布到 npm（维护者）
 
@@ -145,11 +145,12 @@ npm run dev        # http://localhost:5173
 - 设置页按 5 个 tab 组织：模型 / 学习 / 数据 / 成本 / 关于（关于里能看版本并检查更新：Web 版查 npm，桌面版查 GitHub Release 且要求有安装包资产）。
 - 已采纳组件（§16）：elkjs / fuse.js / fastest-levenshtein / react-markdown + remark-gfm / @xyflow/react / Dexie / zod / Vercel AI SDK。
 
-## 验收（实测，0.5.6）
+## 验收（实测，0.5.6 后的未发布工作区）
 - `tsc --noEmit`：0 错（217 个文件）。
 - `vitest`：**883 例 / 70 文件全绿**（算法单测 + 契约 + 持久化 + 合并冲突 + 别名去重 + 浮窗几何 + 定向直达 + 自动保存合并/取消与去重 + 流式渲染调度 + 500 节点性能压测 + 入口草稿/幂等判断/成本分组等回归）。
 - `vite build`：通过，46 个 asset（44 js + 2 css，js 合计 4.73 MB，路由与 elk/flow/ai/vendor/dexie 按包分割；React 为生产版）。
-- `Playwright e2e`：**84 例全绿**（双入口/定向直达/细分/测量/候选下钻/刷新交集/回退/术语弹窗与详细/中文 kw 下钻/知识树层级与密度/难度排序/暗色主题/导入冲突/悬浮窗缩放/助手窗/书签与快捷键，以及入口草稿、弹窗焦点、幂等判断、移动端和对比度等回归）。
+- `Playwright e2e`：**86 例全绿**（双入口/定向直达/细分/测量/候选下钻/刷新交集/回退/术语弹窗与详细/中文 kw 下钻/知识树层级与密度/难度排序/暗色主题/导入冲突/悬浮窗缩放/助手窗/书签与快捷键，入口草稿、弹窗焦点、幂等判断、移动端和对比度等回归，以及统一动效时长 token、退出中途反转、路由淡入和减少动态效果）。
+- `动效对比实测`（生产构建 / Edge headless / 5 次交替 A/B，每次 6 轮开合「学者等级」弹层）：主线程 TaskDuration 中位 27.36 → 26.88 ms/轮（−1.8%）；帧间隔中位均 7 ms、P95 均 7.1 ms、>50 ms 帧为 0；入口 ready 126.6 → 125.6 ms。StyleDuration 3.96 → 4.89 ms（重算次数 56.3 → 50.3），ScriptDuration 2.12 → 2.50 ms，合计任务时间仍略降；JS 4,725,324 → 4,729,750 B、CSS 73,924 → 75,548 B（未压缩），仍 46 个 asset。减少动态设置与浅/深色、375/1440 宽度的截图和布局实测见外置证据目录（不入库）。
 - 前端目检：纸白+墨黑+语义多色，暗色 `data-theme` 生效，空/错/加载三态齐全，全键盘可达 + skip-link。
 
 ## 里程碑进度

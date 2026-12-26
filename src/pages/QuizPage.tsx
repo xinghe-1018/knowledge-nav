@@ -234,8 +234,8 @@ export function QuizPage() {
           subtitle={'已答 ' + report.questionsAnswered + ' 题 · ' + report.overallLevel + (report.lowConfidence ? ' · 题量偏少，结论仅供参考' : '')}
           actions={<Button variant="ghost" icon={<Icon name="arrow-left" size={15} />} onClick={() => navigate('/entry')}>回入口</Button>}
         />
-        <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
-          <Card className="peel-in">
+        <div className="kn-stagger grid gap-6 lg:grid-cols-[1fr_1fr]">
+          <Card>
             <h2 className="mb-4 text-base font-semibold">各概念掌握度</h2>
             <p className="mb-4 text-xs leading-5 text-muted">
               状态来自本次作答；百分比是系统估计你「再遇同类题做对的把握」，不是考试分数。「未测」表示证据还不够，所以不显示把握估计；答得越多，估计越可靠。
@@ -255,7 +255,7 @@ export function QuizPage() {
               ))}
             </ul>
           </Card>
-          <Card className="peel-in">
+          <Card>
             <h2 className="mb-4 text-base font-semibold">建议从这里开始</h2>
             <p className="mb-4 text-xs leading-5 text-muted">先补最需要练的概念；第一个是现在最值得先看的。读完后回到文末，标记你是「理解」「模糊」还是「没懂」。</p>
             {suggested.length === 0 ? (
@@ -285,8 +285,8 @@ export function QuizPage() {
             </div>
           </Card>
         </div>
-        <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_1fr]">
-          <Card className="peel-in">
+        <div className="kn-stagger mt-6 grid gap-6 lg:grid-cols-[1fr_1fr]">
+          <Card>
             <div className="mb-4 flex items-center gap-2">
               <h2 className="flex items-center gap-2 text-base font-semibold"><Icon name="alert" size={16} className="text-warning" />错点分析</h2>
               <Button size="sm" variant="ghost" className="ml-auto" icon={<Icon name="chest" size={14} />} onClick={() => navigate('/mistakes')}>去错题本</Button>
@@ -310,7 +310,7 @@ export function QuizPage() {
               </ul>
             )}
           </Card>
-          <Card className="peel-in">
+          <Card>
             <h2 className="mb-4 flex items-center gap-2 text-base font-semibold"><Icon name="map" size={16} className="text-accent" />知识画像</h2>
             <p className="mb-3 text-sm leading-6 text-ink-soft">{portrait.summary}</p>
             <p className="mb-3 text-xs leading-5 text-muted">「已经理解」表示这次答对了；「还要练」是这次答错或标记不会的概念；「判断不足」表示题目还没问到，先不下结论。</p>
@@ -440,7 +440,7 @@ export function QuizPage() {
           ) : null}
 
           {outcome !== null ? (
-            <div className="mt-5 rounded-md bg-sunken p-4">
+            <div className="anim-rise mt-5 rounded-md bg-sunken p-4">
               <div className="mb-1.5 flex flex-wrap items-center gap-2">
                 {outcome.verdict === 'correct' ? (
                   <Badge tone="success" icon={<Icon name="check" size={12} />}>回答正确</Badge>

@@ -122,7 +122,7 @@ export function ModelCard() {
                       aria-selected={id === settings.model}
                       onClick={() => set({ model: id })}
                       className={[
-                        'capsule rounded-full border px-2.5 py-1 text-xs transition-colors duration-150',
+                        'capsule rounded-full border px-2.5 py-1 text-xs transition-colors duration-[var(--motion-fast)] ease-out',
                         id === settings.model ? 'border-accent bg-accent/10 font-medium text-accent' : 'border-line bg-surface text-ink-soft hover:border-line-strong',
                       ].join(' ')}
                     >

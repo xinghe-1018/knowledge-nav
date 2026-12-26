@@ -2,7 +2,7 @@ import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTML
 
 const INPUT_BASE =
   'w-full rounded-md border-2 border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-muted ' +
-  'transition-colors duration-200 hover:border-line-strong focus:border-accent-line focus:outline-none';
+  'transition-colors duration-[var(--motion-fast)] ease-out hover:border-line-strong focus:border-accent-line focus:outline-none';
 
 export function Field({
   label, hint, error, htmlFor, required, children,
@@ -51,13 +51,13 @@ export function Toggle({
       aria-label={label}
       onClick={() => onChange(!checked)}
       className={[
-        'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200',
+        'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-[var(--motion-fast)] ease-out',
         checked ? 'bg-accent' : 'bg-line-strong',
       ].join(' ')}
     >
       <span
         className={[
-          'inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-200',
+          'inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-[var(--motion-fast)] ease-out',
           checked ? 'translate-x-5' : 'translate-x-0.5',
         ].join(' ')}
       />

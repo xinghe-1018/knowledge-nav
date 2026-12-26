@@ -49,9 +49,16 @@ export function GenealogyDrawer({ open, onClose, nodeId }: { open: boolean; onCl
 
   return (
     <>
-      {open ? <div className="fixed inset-0 z-40 bg-ink/20" onClick={onClose} /> : null}
+      <div
+        aria-hidden="true"
+        className={[
+          'fixed inset-0 z-40 bg-ink/20 transition-opacity duration-[var(--motion-slow)] ease-out',
+          open ? 'opacity-100' : 'pointer-events-none opacity-0',
+        ].join(' ')}
+        onClick={open ? onClose : undefined}
+      />
       <aside
-        className={['fixed right-0 top-0 z-50 flex h-full w-80 max-w-[85vw] flex-col border-l border-line bg-surface shadow-pop transition-transform duration-300 [transition-timing-function:var(--ease-drawer)]', open ? 'translate-x-0' : 'translate-x-full'].join(' ')}
+        className={['fixed right-0 top-0 z-50 flex h-full w-80 max-w-[85vw] flex-col border-l border-line bg-surface shadow-pop transition-transform duration-[var(--motion-slow)] [transition-timing-function:var(--ease-drawer)]', open ? 'translate-x-0' : 'pointer-events-none translate-x-full'].join(' ')}
         aria-label="我的谱系"
         aria-hidden={!open}
       >
@@ -143,7 +150,10 @@ export function GenealogyDrawer({ open, onClose, nodeId }: { open: boolean; onCl
                   <MasteryDot mastery={m} size={9} />
                   <span className="w-12 text-ink-soft">{MASTERY_LABEL[m]}</span>
                   <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-sunken">
-                    <span className="block h-full rounded-full bg-accent/70" style={{ width: (stats.total === 0 ? 0 : (n / stats.total) * 100) + '%' }} />
+                    <span
+                      className="block h-full w-full origin-left rounded-full bg-accent/70 transition-transform duration-[var(--motion-slow)] ease-out"
+                      style={{ transform: 'scaleX(' + (stats.total === 0 ? 0 : n / stats.total) + ')' }}
+                    />
                   </span>
                   <span className="w-10 text-right text-xs tabular-nums text-muted">{n} 个</span>
                 </li>

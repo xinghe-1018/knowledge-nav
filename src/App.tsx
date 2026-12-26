@@ -1,5 +1,5 @@
-import { Suspense, useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useViewStore } from '@/stores/viewStore';
 import { pendingCount, useBookmarkStore } from '@/stores/bookmarkStore';
@@ -14,6 +14,7 @@ import { AssistantBall } from '@/components/assistant/AssistantBall';
 import { AssistantWindow } from '@/components/assistant/AssistantWindow';
 import { useAssistantStore } from '@/stores/assistantStore';
 import { installAssistantResponder, uninstallAssistantResponder } from '@/services/assistant/assistantGateway';
+import { MOTION, useReducedMotion } from '@/lib/motion';
 
 const NAV: ReadonlyArray<{ to: string; label: string; icon: IconName }> = [
   { to: '/entry', label: '入口', icon: 'signpost' },
@@ -55,11 +56,32 @@ export function AppLayout() {
   // 待学书签条数：钻下去之后「我之前想学哪几个」就靠这个计数提醒（m09891）
   const bookmarkCount = useBookmarkStore((s) => pendingCount(s.bookmarks));
   const navigate = useNavigate();
+  const location = useLocation();
+  const reducedMotion = useReducedMotion();
   const [offline, setOffline] = useState(() => isOffline());
   const [booted, setBooted] = useState(false);
   const handleRef = useRef<BackendHandle | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const routeAnimation = useRef<Animation | null>(null);
+  const lastRoute = useRef(location.pathname);
 
   useViewStackSync();
+
+  // A route change has already mounted the new page: a brief opacity arrival explains it
+  // without replacing the tree, resetting scroll/state, or boxing fixed dialogs in a transform.
+  useLayoutEffect(() => {
+    if (lastRoute.current === location.pathname) return;
+    lastRoute.current = location.pathname;
+    const main = mainRef.current;
+    if (main === null || reducedMotion || typeof main.animate !== 'function') return;
+    routeAnimation.current?.cancel();
+    const animation = main.animate(
+      [{ opacity: 0.78 }, { opacity: 1 }],
+      { duration: MOTION.base, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+    );
+    routeAnimation.current = animation;
+    return () => animation.cancel();
+  }, [location.pathname, reducedMotion]);
 
   // 主题只落一个 data-theme 属性：调色板在 index.css 里整套覆盖，组件不需要知道当前是什么主题。
   useEffect(() => {
@@ -149,7 +171,7 @@ export function AppLayout() {
                 to={link.to}
                 className={({ isActive }) =>
                   [
-                    'inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-sm transition-colors duration-200 sm:justify-start sm:px-3',
+                    'inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-sm transition-colors duration-[var(--motion-fast)] ease-out sm:justify-start sm:px-3',
                     isActive
                       ? 'bg-accent-soft font-medium text-accent-hover'
                       : 'text-muted hover:bg-sunken hover:text-ink',
@@ -160,7 +182,8 @@ export function AppLayout() {
                 {link.label}
                 {link.to === '/bookmarks' && bookmarkCount > 0 ? (
                   <span
-                    className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-teal px-1 text-[10px] font-bold leading-none text-on-solid"
+                    key={bookmarkCount}
+                    className="anim-pop ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-teal px-1 text-[10px] font-bold leading-none text-on-solid"
                     title={'还有 ' + bookmarkCount + ' 个想学的知识点没学'}
                     aria-label={'待学书签 ' + bookmarkCount + ' 条'}
                   >
@@ -177,11 +200,11 @@ export function AppLayout() {
               className="rounded-full pressable"
             >
               {mockMode ? (
-                <Badge tone="accent" icon={<span className="h-1.5 w-1.5 rounded-full bg-accent" />}>
+                <Badge key="mock" tone="accent" icon={<span className="h-1.5 w-1.5 rounded-full bg-accent" />}>
                   mock 模式
                 </Badge>
               ) : (
-                <Badge tone="success" icon={<span className="h-1.5 w-1.5 rounded-full bg-success" />}>
+                <Badge key="real" tone="success" icon={<span className="h-1.5 w-1.5 rounded-full bg-success" />}>
                   真模型
                 </Badge>
               )}
@@ -191,7 +214,7 @@ export function AppLayout() {
           </div>
         </div>
         {offline ? (
-          <div className="border-t border-warning/30 bg-warning-soft" role="status">
+          <div className="anim-fade border-t border-warning/30 bg-warning-soft" role="status">
             <div className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-1.5 text-xs text-warning sm:px-6">
               <Icon name="alert" size={13} />
               离线 / 生成不可用：已缓存内容仍可浏览与导出，新的生成请求会失败并自动降级。
@@ -200,7 +223,7 @@ export function AppLayout() {
         ) : null}
       </header>
 
-      <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 pb-10 pt-3 sm:px-6 sm:pb-12 sm:pt-4">
+      <main ref={mainRef} id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 pb-10 pt-3 sm:px-6 sm:pb-12 sm:pt-4">
         {/* 恢复完成前不渲染路由：深链 /node/:id 若先于工作副本恢复挂载，会把已缓存正文判成「节点不存在」。 */}
         {booted ? (
           <Suspense fallback={<LoadingState label="加载页面…" />}>

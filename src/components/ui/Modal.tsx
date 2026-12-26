@@ -1,4 +1,12 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { MOTION, prefersReducedMotion } from '../../lib/motion';
+
+/** Lets the dialog's own Cancel/Close button use the same exit as Esc and the backdrop. */
+const ModalDismissContext = createContext<() => void>(() => {});
+
+export function useModalDismiss(): () => void {
+  return useContext(ModalDismissContext);
+}
 
 const FOCUSABLE = [
   'a[href]',
@@ -25,8 +33,27 @@ export interface ModalProps {
 export function Modal({ labelledBy, onClose, returnFocusTo = null, children }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const closeTimer = useRef<number | null>(null);
 
   useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+
+  // Turn around in place during the 120ms exit if Esc / the opener reactivates the same dialog.
+  const requestClose = useCallback(() => {
+    if (closingRef.current) return;
+    if (prefersReducedMotion()) {
+      onCloseRef.current();
+      return;
+    }
+    closingRef.current = true;
+    setClosing(true);
+    closeTimer.current = window.setTimeout(() => onCloseRef.current(), MOTION.exit);
+  }, []);
+
+  useEffect(() => () => {
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -58,7 +85,7 @@ export function Modal({ labelledBy, onClose, returnFocusTo = null, children }: M
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onCloseRef.current();
+        requestClose();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -104,15 +131,15 @@ export function Modal({ labelledBy, onClose, returnFocusTo = null, children }: M
   return (
     <div
       ref={dialogRef}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="kn-modal fixed inset-0 z-50 flex items-center justify-center p-4"
+      data-state={closing ? 'closing' : 'open'}
       role="dialog"
       aria-modal="true"
       aria-labelledby={labelledBy}
       tabIndex={-1}
     >
-      <div className="anim-fade absolute inset-0 bg-ink/25" onClick={onClose} aria-hidden="true" />
-      {children}
+      <div className="anim-fade absolute inset-0 bg-ink/25" onClick={requestClose} aria-hidden="true" />
+      <ModalDismissContext.Provider value={requestClose}>{children}</ModalDismissContext.Provider>
     </div>
   );
 }
-

@@ -16,7 +16,7 @@ import { MASTERY_LABEL } from '@/components/ui/MasteryDot';
 import { DifficultyMeter } from '@/components/ui/DifficultyMeter';
 import { EmptyState } from '@/components/ui/StateViews';
 import { Button } from '@/components/ui/Button';
-import { Modal } from '@/components/ui/Modal';
+import { Modal, useModalDismiss } from '@/components/ui/Modal';
 import { useCognitionStore } from '@/stores/cognitionStore';
 import { TIER_ORDER, type KnowledgeTree, type KnowledgeTreeFilter, type KnowledgeTier } from '@/services/knowledgeTree';
 import {
@@ -96,7 +96,7 @@ const ConceptNode = memo(function ConceptNode({ data }: NodeProps<Node<ConceptDa
   return (
     <div
       className={[
-        'group flex h-full w-full cursor-pointer items-center gap-1.5 rounded-full px-1.5 transition-all duration-150 hover:bg-sunken/70',
+        'group flex h-full w-full cursor-pointer items-center gap-1.5 rounded-full px-1.5 transition-[background-color,opacity] duration-[var(--motion-fast)] ease-out hover:bg-sunken/70',
         data.hit ? 'bg-accent-soft ring-1 ring-accent/40' : '',
         data.flash === true ? 'kn-tree-flash' : '',
         data.dim ? 'opacity-30' : '',
@@ -163,7 +163,7 @@ const PendingNode = memo(function PendingNode({ data }: NodeProps<Node<PendingDa
   const tier = TIER_META[data.tier];
   return (
     <div
-      className="flex h-full w-full cursor-pointer items-center gap-1.5 rounded-full px-1 transition-all duration-150 hover:bg-sunken/60"
+      className="flex h-full w-full cursor-pointer items-center gap-1.5 rounded-full px-1 transition-[background-color,opacity] duration-[var(--motion-fast)] ease-out hover:bg-sunken/60"
       title={
         '延伸出去、还没打开过的知识点：' + data.label + '（' + data.relation + '）· 难度 ' + data.difficulty + '/5（' + DIFFICULTY_META[data.difficulty].label + '，' + (data.difficultySource === 'structure' ? '按层级估算' : '模型判断') + '）· 点击开始学'
       }
@@ -190,7 +190,7 @@ const BandLabel = memo(function BandLabel({ data }: NodeProps<Node<BandData>>) {
   const meta = DIFFICULTY_META[data.level];
   return (
     <div
-      className="flex h-full w-full items-center gap-1.5 transition-opacity duration-150"
+      className="flex h-full w-full items-center gap-1.5 transition-opacity duration-[var(--motion-fast)] ease-out"
       style={{ opacity: data.count === 0 ? 0.45 : 1 }}
       data-band={data.level}
       title={'难度 ' + data.level + '/5 · ' + meta.label + '：' + meta.hint}
@@ -890,16 +890,28 @@ export function TreePage() {
       ) : null}
       {mergeConfirm !== null ? (
         <Modal labelledBy="merge-dialog-title" onClose={() => setMergeConfirm(null)} returnFocusTo={mergeTriggerRef.current}>
-          <Card className="anim-pop relative z-10 w-full max-w-sm shadow-pop">
-            <h3 id="merge-dialog-title" className="mb-2 flex items-center gap-2 text-base font-semibold"><Icon name="link" size={17} />合并重复节点</h3>
-            <p className="text-sm text-ink-soft">把「{nodes[mergeConfirm.duplicate]?.label ?? mergeConfirm.duplicate}」合并进「{nodes[mergeConfirm.target]?.label ?? mergeConfirm.target}」？</p>
-            <div className="mt-4 flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setMergeConfirm(null)}>取消</Button>
-              <Button variant="primary" size="sm" onClick={doMerge}>确认合并</Button>
-            </div>
-          </Card>
+          <MergeConfirmBody nodes={nodes} target={mergeConfirm.target} duplicate={mergeConfirm.duplicate} onConfirm={doMerge} />
         </Modal>
       ) : null}
     </div>
+  );
+}
+
+function MergeConfirmBody({ nodes, target, duplicate, onConfirm }: {
+  nodes: Record<string, { label: string }>;
+  target: string;
+  duplicate: string;
+  onConfirm: () => void;
+}) {
+  const dismiss = useModalDismiss();
+  return (
+    <Card className="anim-pop relative z-10 w-full max-w-sm shadow-pop">
+      <h3 id="merge-dialog-title" className="mb-2 flex items-center gap-2 text-base font-semibold"><Icon name="link" size={17} />合并重复节点</h3>
+      <p className="text-sm text-ink-soft">把「{nodes[duplicate]?.label ?? duplicate}」合并进「{nodes[target]?.label ?? target}」？</p>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={dismiss}>取消</Button>
+        <Button variant="primary" size="sm" onClick={onConfirm}>确认合并</Button>
+      </div>
+    </Card>
   );
 }

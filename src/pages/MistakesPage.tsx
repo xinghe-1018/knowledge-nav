@@ -67,7 +67,7 @@ export function MistakesPage() {
             const state = practice[item.id] ?? { revealed: false };
             const answered = item.result !== undefined;
             return (
-              <Card key={item.id + entry.sessionId} className="peel-in">
+              <Card key={item.id + entry.sessionId}>
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   <Badge tone="accent">{item.type === 'mcq' ? '单选' : item.type === 'true-false' ? '判断' : '简答'}</Badge>
                   <Badge tone="neutral">难度 {item.difficulty}</Badge>
@@ -88,7 +88,7 @@ export function MistakesPage() {
                     <Button size="sm" variant="secondary" onClick={() => setState(item.id, { revealed: !state.revealed })}>
                       {state.revealed ? '收起参考答案' : '看参考答案'}
                     </Button>
-                    {state.revealed ? <p className="mt-2 rounded-md bg-sunken px-3 py-2 text-sm text-ink-soft">{item.answer}</p> : null}
+                    {state.revealed ? <p className="anim-rise mt-2 rounded-md bg-sunken px-3 py-2 text-sm text-ink-soft">{item.answer}</p> : null}
                   </div>
                 ) : (
                   <div className="mt-3 grid gap-2">

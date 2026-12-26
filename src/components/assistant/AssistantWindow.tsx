@@ -29,6 +29,7 @@ import { toggleKeywordBookmark } from '@/services/bookmarks';
 import { openKeyword } from '@/services/keywordNav';
 import { useAssistantStore, type AssistantMessage } from '@/stores/assistantStore';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { MOTION, usePresence } from '@/lib/motion';
 
 const WINDOW_WIDTH = 420;
 const WINDOW_HEIGHT = 560;
@@ -94,6 +95,27 @@ export function AssistantWindow() {
   const [hasSelection, setHasSelection] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const presence = usePresence(open);
+  const [arrivingIds, setArrivingIds] = useState<Set<string>>(() => new Set());
+  const knownMessageIds = useRef<Set<string>>(new Set(messages.map((message) => message.id)));
+  const arrivalTimer = useRef<number | null>(null);
+
+  // 只给新到达的一条消息播放入场；重开窗口、重渲染和流式续写都不重复播。
+  useEffect(() => {
+    const fresh = messages.filter((message) => !knownMessageIds.current.has(message.id)).map((message) => message.id);
+    knownMessageIds.current = new Set(messages.map((message) => message.id));
+    if (fresh.length === 0) return;
+    setArrivingIds(new Set(fresh));
+    if (arrivalTimer.current !== null) window.clearTimeout(arrivalTimer.current);
+    arrivalTimer.current = window.setTimeout(() => {
+      setArrivingIds(new Set());
+      arrivalTimer.current = null;
+    }, MOTION.slow + 40);
+  }, [messages]);
+
+  useEffect(() => () => {
+    if (arrivalTimer.current !== null) window.clearTimeout(arrivalTimer.current);
+  }, []);
 
   const lastMessage = messages[messages.length - 1];
   const lastTextLength = lastMessage?.text.length ?? 0;
@@ -144,7 +166,7 @@ export function AssistantWindow() {
     return mockMode ? 'mock 占位' : '随身问答';
   }, [messages, mockMode]);
 
-  if (!open) return null;
+  if (!presence.mounted) return null;
 
   /**
    * 关窗 = 收起（对话与草稿都留在 store 里，Alt+Q / 悬浮球随时再打开）。
@@ -242,7 +264,7 @@ export function AssistantWindow() {
   const footer = (
     <div className="space-y-2">
       {quoted !== null ? (
-        <div className="flex items-center gap-2 rounded-full bg-accent-soft px-3 py-1 text-[11px] text-accent-hover">
+        <div className="anim-rise flex items-center gap-2 rounded-full bg-accent-soft px-3 py-1 text-[11px] text-accent-hover">
           <Icon name="link" size={12} />
           <span className="min-w-0 flex-1 truncate">已引用：{quoted.label}</span>
           <button
@@ -259,7 +281,7 @@ export function AssistantWindow() {
         </div>
       ) : null}
       {notice.length > 0 ? (
-        <p role="status" className="px-1 text-[11px] leading-snug text-muted">
+        <p key={notice} role="status" className="anim-fade px-1 text-[11px] leading-snug text-muted">
           {notice}
         </p>
       ) : null}
@@ -317,6 +339,7 @@ export function AssistantWindow() {
       subtitle={busy ? '正在回答…' : '随身问答 · ' + modelLabel}
       icon="message"
       onClose={handleClose}
+      closing={presence.closing}
       initialRect={geometry.rect}
       width={geometry.width}
       height={geometry.height}
@@ -345,13 +368,13 @@ export function AssistantWindow() {
         ) : (
           messages.map((message) =>
             message.role === 'user' ? (
-              <div key={message.id} className="flex justify-end">
+              <div key={message.id} className={(arrivingIds.has(message.id) ? 'anim-rise ' : '') + 'flex justify-end'}>
                 <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-accent-soft px-3 py-2 text-[13px] leading-relaxed text-ink">
                   {message.text}
                 </div>
               </div>
             ) : (
-              <div key={message.id} className="flex flex-col gap-1.5">
+              <div key={message.id} className={(arrivingIds.has(message.id) ? 'anim-rise ' : '') + 'flex flex-col gap-1.5'}>
                 <div className="rounded-2xl rounded-bl-sm border border-line bg-surface px-3 py-2">
                   {message.status === 'streaming' ? (
                     message.text.length === 0 ? (

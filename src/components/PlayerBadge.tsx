@@ -4,6 +4,7 @@ import { Icon } from '@/components/ui/Icon';
 import { Button } from '@/components/ui/Button';
 import { rankProgress } from '@/lib/game';
 import { useCognitionStore } from '@/stores/cognitionStore';
+import { usePresence } from '@/lib/motion';
 
 /**
  * 顶栏玩家等级徽章：点开是等级进度卡（m01966 用户反馈「点了没反应」）。
@@ -17,6 +18,7 @@ export function PlayerBadge() {
   const progress = rankProgress(mastered);
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement | null>(null);
+  const presence = usePresence(open);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -46,13 +48,14 @@ export function PlayerBadge() {
       >
         <Icon name="star" size={12} />
         Lv.{progress.current.level} {progress.current.title}
-        <Icon name="chevron-down" size={12} className={'opacity-80 transition-transform duration-200 ' + (open ? 'rotate-180' : '')} />
+        <Icon name="chevron-down" size={12} className={'opacity-80 transition-transform duration-[var(--motion-fast)] ease-out ' + (open ? 'rotate-180' : '')} />
       </button>
-      {open ? (
+      {presence.mounted ? (
         <div
           role="dialog"
           aria-label="学者等级进度"
-          className="pop-in absolute left-0 top-[calc(100%+8px)] z-40 w-64 rounded-xl border-2 border-line bg-surface p-4 text-left shadow-pop"
+          data-state={presence.closing ? 'closing' : 'open'}
+          className="kn-popover absolute left-0 top-[calc(100%+8px)] z-40 w-64 rounded-xl border-2 border-line bg-surface p-4 text-left shadow-pop"
         >
           <p className="flex items-center gap-1.5 text-xs font-extrabold text-ink">
             <Icon name="campfire" size={14} className="text-warning" />
@@ -61,8 +64,12 @@ export function PlayerBadge() {
           <p className="mt-1 text-[11px] leading-5 text-muted">已点亮 {mastered} 个概念。</p>
           <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full border-2 border-ink/70 bg-sunken">
             <div
-              className="xp-fill h-full rounded-full"
-              style={{ width: Math.round(progress.ratio * 100) + '%', ['--xp-c' as string]: 'var(--color-success)' }}
+              className="xp-fill h-full w-full rounded-full transition-transform duration-[var(--motion-slow)] ease-out"
+              style={{
+                transform: 'scaleX(' + progress.ratio + ')',
+                transformOrigin: 'left center',
+                ['--xp-c' as string]: 'var(--color-success)',
+              }}
             />
           </div>
           <p className="mt-2 text-[11px] leading-5 text-ink-soft">

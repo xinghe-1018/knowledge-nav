@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { xpPercent } from '@/lib/game';
+import { MOTION, useReducedMotion } from '@/lib/motion';
 
 function cn(...parts: Array<string | false | undefined>): string {
   return parts.filter(Boolean).join(' ');
 }
 
-/** 数字 count-up（300ms ease-out cubic）；reduced-motion 直接给终值。 */
-function useCountUp(target: number, duration = 300): number {
+/** 数字 count-up（跟随同一节奏）；减少动态效果时直接给终值，而且设置中途改也立即生效。 */
+function useCountUp(target: number, duration = MOTION.slow): number {
+  const reduced = useReducedMotion();
   const [n, setN] = useState(0);
   const fromRef = useRef(0);
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (reduced) {
       fromRef.current = target;
       setN(target);
       return;
@@ -27,8 +29,8 @@ function useCountUp(target: number, duration = 300): number {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [target, duration]);
-  return n;
+  }, [target, duration, reduced]);
+  return reduced ? target : n;
 }
 
 /** 掌握度 XP 条：斜纹流动内层（transform-only），值仍来自认知置信度（只读展示）。 */
@@ -61,7 +63,10 @@ export function XpBar({
         aria-label={ariaLabel ?? label ?? '掌握度'}
         className="h-3 min-w-16 flex-1 overflow-hidden rounded-full border-2 border-ink/70 bg-sunken"
       >
-        <div className="relative h-full overflow-hidden rounded-full transition-[width] duration-300" style={{ width: pct + '%' }}>
+        <div
+          className="relative h-full w-full overflow-hidden rounded-full transition-transform duration-[var(--motion-slow)] ease-out"
+          style={{ transform: 'scaleX(' + pct / 100 + ')', transformOrigin: 'left center' }}
+        >
           <div className="xp-stripe" style={{ ['--xp-c' as string]: xpColor }} />
         </div>
       </div>

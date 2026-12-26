@@ -82,7 +82,7 @@ export function SettingsPage() {
               onClick={() => selectTab(item.id)}
               onKeyDown={onTabKeyDown}
               className={[
-                'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm transition-colors duration-150',
+                'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm transition-colors duration-[var(--motion-fast)] ease-out',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
                 selected
                   ? 'border-accent bg-accent text-on-solid shadow-card'
