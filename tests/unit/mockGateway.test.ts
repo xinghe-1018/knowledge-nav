@@ -3,6 +3,8 @@ import { TASK_SPECS } from '@/services/llm/contracts';
 import { createLlmGateway } from '@/services/llm/gateway';
 import { buildMockOutput } from '@/services/llm/mock/fixtures';
 import { canonicalKeyOf } from '@/lib/canonicalKey';
+import { isLikelyConceptLabel } from '@/lib/conceptLabel';
+import { DEMO_SELF_REPORT } from '@/lib/demo';
 import { DEFAULT_SETTINGS } from '@/stores/settingsStore';
 
 function mockGateway() {
@@ -30,13 +32,23 @@ describe('mock 模式 T1–T10（OUTLINE §7.1）', () => {
     expect(defaultCap.output.leaf).toBe(true);
   });
 
-  it('T2 截断 label 后 canonicalKey 仍由最终 label 归一化（§6.6 不变式）', async () => {
-    const long = '这是一个非常非常长的自述片段用来触发十八字截断逻辑看看键是否一致';
-    const result = await mockGateway().run('T2', { direction: '机器学习', selfReport: long });
-    expect(result.output.extracted.length).toBeGreaterThan(0);
+  it('T2 mock 只抽知识点名称（不再把整句自述截 18 字当 label），canonicalKey 仍由最终 label 归一化', async () => {
+    const result = await mockGateway().run('T2', { direction: '机器学习', selfReport: DEMO_SELF_REPORT });
+    const labels = result.output.extracted.map((claim) => claim.label);
+    expect(labels).toEqual(['机器学习', '梯度下降', '梯度', '数学', '线性代数', '偏导数', '学习率', '损失函数', '过拟合']);
+    expect(labels.every((label) => isLikelyConceptLabel(label))).toBe(true);
+    expect(result.output.extracted.some((claim) => /视频|小项目|比较模糊|很混淆/.test(claim.label))).toBe(false);
     for (const claim of result.output.extracted) {
       expect(claim.canonicalKey).toBe(canonicalKeyOf(claim.label));
+      expect(DEMO_SELF_REPORT.includes(claim.quote)).toBe(true);
     }
+    expect(result.output.extracted.find((claim) => claim.label === '线性代数')?.claim).toBe('missing');
+    expect(result.output.extracted.find((claim) => claim.label === '过拟合')?.claim).toBe('confused');
+  });
+
+  it('T2 mock 遇到没有可识别概念的整句自述时诚实返回空，不硬造知识点', async () => {
+    const result = await mockGateway().run('T2', { direction: '机器学习', selfReport: '做过两个小项目，但对这些内容的理解比较模糊。' });
+    expect(result.output.extracted).toEqual([]);
   });
 
   it('T3 前置概念为真实概念或省略，绝不「父label+基础」拼造（§6.7）', async () => {

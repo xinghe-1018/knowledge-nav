@@ -8,6 +8,7 @@ import { llmCache } from '@/services/llm/cache';
 import { exportFileName } from '@/services/persistence/exportImport';
 import { saveBlob, saveBlobAs } from '@/services/fileTarget';
 import { describeSave, fmt } from './shared';
+import { COST_ACTION_GROUPS, costActionGroup, costActionOf } from '@/lib/costActions';
 
 /**
  * 成本分组（M8.2）：累计 token / 缓存命中 / 调用次数 + 任务汇总 + 逐条明细（<details>）
@@ -30,6 +31,15 @@ export function CostCard() {
   const completedCalls = Math.max(0, totals.calls - totals.failedCalls);
   const hitRate = completedCalls > 0 ? Math.round((totals.cacheHits / completedCalls) * 100) : 0;
   const tasks = [...new Set(entries.map((entry) => entry.task))].sort();
+  const summaryRows = tasks.map((task) => {
+    const rows = entries.filter((entry) => entry.task === task);
+    const tokens = rows.reduce((sum, entry) => sum + entry.promptTokens + entry.completionTokens, 0);
+    const hits = rows.filter((entry) => entry.cacheHit).length;
+    return { task, rows, tokens, hits };
+  });
+  const actionGroups = [...COST_ACTION_GROUPS, costActionGroup('other')]
+    .map((group) => ({ ...group, rows: summaryRows.filter((row) => costActionOf(row.task).group === group.id) }))
+    .filter((group) => group.rows.length > 0);
 
   const clearCache = () => {
     const before = llmCache.size();
@@ -93,14 +103,23 @@ export function CostCard() {
       {tasks.length > 0 ? (
         <table className="w-full text-sm">
           <thead><tr className="border-b border-line text-left text-xs text-muted"><th className="py-1.5 font-medium">任务</th><th className="py-1.5 font-medium">次数</th><th className="py-1.5 font-medium">token</th><th className="py-1.5 font-medium">缓存</th></tr></thead>
-          <tbody>
-            {tasks.map((task) => {
-              const rows = entries.filter((entry) => entry.task === task);
-              const tokens = rows.reduce((sum, entry) => sum + entry.promptTokens + entry.completionTokens, 0);
-              const hits = rows.filter((entry) => entry.cacheHit).length;
-              return <tr key={task} className="border-b border-line/60"><td className="py-1.5 font-medium text-ink">{task}</td><td className="py-1.5 tabular-nums text-ink-soft">{rows.length}</td><td className="py-1.5 tabular-nums text-ink-soft">{fmt(tokens)}</td><td className="py-1.5 tabular-nums text-ink-soft">{hits}</td></tr>;
-            })}
-          </tbody>
+          {actionGroups.map((group) => (
+            <tbody key={group.id}>
+              <tr className="border-b border-line bg-sunken/60">
+                <th colSpan={4} scope="colgroup" className="py-2 text-left text-xs font-semibold text-ink">
+                  {group.label}<span className="ml-2 font-normal text-muted">{group.description}</span>
+                </th>
+              </tr>
+              {group.rows.map(({ task, rows, tokens, hits }) => (
+                <tr key={task} className="border-b border-line/60">
+                  <td className="py-1.5 font-medium text-ink" title={'原始任务代码 ' + task}>{costActionOf(task).label}</td>
+                  <td className="py-1.5 tabular-nums text-ink-soft">{rows.length}</td>
+                  <td className="py-1.5 tabular-nums text-ink-soft">{fmt(tokens)}</td>
+                  <td className="py-1.5 tabular-nums text-ink-soft">{hits}</td>
+                </tr>
+              ))}
+            </tbody>
+          ))}
         </table>
       ) : <p className="text-sm text-muted">尚无调用。</p>}
 
@@ -118,7 +137,7 @@ export function CostCard() {
                 {[...entries].reverse().map((entry, index) => (
                   <tr key={String(entry.at) + '-' + index} className="border-t border-line/50">
                     <td className="py-1 tabular-nums text-ink-soft">{new Date(entry.at).toLocaleTimeString()}</td>
-                    <td className="py-1 text-ink-soft">{entry.task}</td>
+                    <td className="py-1 text-ink-soft" title={'原始任务代码 ' + entry.task}>{costActionOf(entry.task).label}</td>
                     <td className="py-1 tabular-nums text-ink-soft">{entry.promptTokens}</td>
                     <td className="py-1 tabular-nums text-ink-soft">{entry.completionTokens}</td>
                     <td className="py-1 text-ink-soft" title={entry.errorCode}>{entry.outcome === 'error' ? '失败' : entry.outcome === 'aborted' ? '取消' : entry.cacheHit ? '命中' : '—'}</td>

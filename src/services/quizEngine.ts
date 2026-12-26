@@ -756,11 +756,10 @@ export class QuizEngine {
       (measurement) => measurement.mastery === 'understood' || measurement.mastery === 'applied',
     ).length;
     const start = boundary[0]?.label ?? measured[0]?.label ?? this.direction;
-    const difficultyHint = suggestedDifficulty(this.theta);
     if (boundary.length > 0) {
-      return '在「' + this.direction + '」上（参考难度 d' + difficultyHint + '）：' + understood + ' 个概念已跨过边界，' + boundary.length + ' 个仍在边界附近，建议从「' + start + '」开始补。';
+      return '按本次作答：在「' + this.direction + '」方向已学会 ' + understood + ' 个概念，' + boundary.length + ' 个还需要再练。下一步从「' + start + '」开始补。';
     }
-    return '在「' + this.direction + '」上（参考难度 d' + difficultyHint + '）：' + understood + ' 个概念已跨过边界，暂未探测到明显卡点，建议从「' + start + '」继续深入。';
+    return '按本次作答：在「' + this.direction + '」方向已学会 ' + understood + ' 个概念，暂时没遇到明显卡点。下一步从「' + start + '」继续深入。';
   }
 }
 

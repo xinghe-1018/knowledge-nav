@@ -27,7 +27,7 @@ const NAV: ReadonlyArray<{ to: string; label: string; icon: IconName }> = [
 function Wordmark() {
   return (
     <NavLink to="/entry" className="flex items-center gap-2.5 rounded-md" aria-label="知识导航 · 回到入口">
-      <span className="sticker flex h-8 w-8 items-center justify-center rounded-full bg-teal text-white"><Icon name="tent" size={16} /></span>
+      <span className="sticker flex h-8 w-8 items-center justify-center rounded-full bg-teal text-on-solid"><Icon name="tent" size={16} /></span>
       <span className="flex flex-col leading-none">
         <span className="text-[15px] font-semibold tracking-tight text-ink">知识导航</span>
         <span className="mt-0.5 text-[10px] uppercase tracking-[0.14em] text-muted">Knowledge Navigator</span>
@@ -127,7 +127,7 @@ export function AppLayout() {
     <div className="flex min-h-screen flex-col">
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:text-white"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-accent focus:px-4 focus:py-2 focus:text-sm focus:text-on-solid"
       >
         跳到主内容
       </a>
@@ -137,19 +137,19 @@ export function AppLayout() {
         横带背景用 .kn-topbar（纸底 + 同一套点阵，fixed 定位与 body 对齐），滚动内容到带子底下就被整条盖住。
       */}
       <header className="kn-topbar sticky top-0 z-30">
-        <div className="mx-auto w-[min(72rem,calc(100%-1.5rem))] pb-2 pt-3">
+        <div className="mx-auto w-[min(72rem,calc(100%-1.5rem))] pb-1.5 pt-2 sm:pb-2 sm:pt-3">
           <div className="rounded-2xl border border-line bg-surface shadow-card sticker">
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-3 sm:px-6">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:gap-x-5 sm:gap-y-3 sm:px-6 sm:py-3">
           <Wordmark />
           <PlayerBadge />
-          <nav className="order-3 -mx-1 flex w-full items-center gap-1 overflow-x-auto pb-0.5 sm:order-none sm:mx-0 sm:w-auto sm:flex-1 sm:overflow-visible" aria-label="主导航">
+          <nav className="order-3 grid w-full grid-cols-3 gap-1 pb-0.5 sm:order-none sm:mx-0 sm:flex sm:w-auto sm:flex-1 sm:items-center sm:overflow-visible" aria-label="主导航">
             {NAV.map((link) => (
               <NavLink
                 key={link.to}
                 to={link.to}
                 className={({ isActive }) =>
                   [
-                    'inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm transition-colors duration-200',
+                    'inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-sm transition-colors duration-200 sm:justify-start sm:px-3',
                     isActive
                       ? 'bg-accent-soft font-medium text-accent-hover'
                       : 'text-muted hover:bg-sunken hover:text-ink',
@@ -160,7 +160,7 @@ export function AppLayout() {
                 {link.label}
                 {link.to === '/bookmarks' && bookmarkCount > 0 ? (
                   <span
-                    className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-teal px-1 text-[10px] font-bold leading-none text-white"
+                    className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-teal px-1 text-[10px] font-bold leading-none text-on-solid"
                     title={'还有 ' + bookmarkCount + ' 个想学的知识点没学'}
                     aria-label={'待学书签 ' + bookmarkCount + ' 条'}
                   >

@@ -35,11 +35,14 @@ function useCountUp(target: number, duration = 300): number {
 export function XpBar({
   value,
   label,
+  ariaLabel,
   tone = 'success',
   className,
 }: {
   value: number;
   label?: string;
+  /** 读屏用的更准确名称；视觉上的 label 仍可保持简短。 */
+  ariaLabel?: string;
   tone?: 'success' | 'accent' | 'warning';
   className?: string;
 }) {
@@ -55,7 +58,7 @@ export function XpBar({
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct}
-        aria-label={label ?? '掌握度'}
+        aria-label={ariaLabel ?? label ?? '掌握度'}
         className="h-3 min-w-16 flex-1 overflow-hidden rounded-full border-2 border-ink/70 bg-sunken"
       >
         <div className="relative h-full overflow-hidden rounded-full transition-[width] duration-300" style={{ width: pct + '%' }}>
@@ -95,7 +98,7 @@ export function DifficultyPips({ level, max = 5 }: { level: number; max?: number
 /** 顶栏玩家等级徽章（木牌）。 */
 export function LevelBadge({ level, title }: { level: number; title: string }) {
   return (
-    <span className="sticker rounded-full bg-wood px-2.5 py-0.5 text-[11px] font-extrabold text-white">
+    <span className="sticker rounded-full bg-wood px-2.5 py-0.5 text-[11px] font-extrabold text-on-solid">
       Lv.{level} {title}
     </span>
   );

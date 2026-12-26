@@ -2,13 +2,14 @@
  * 自述诊断（OUTLINE §6.1「自述路径专属」+ §7.2 T2），M1。
  *
  * 流程：用户自述原文 → T2 抽取概念断言（每条带原文 quote 作证据）→ 本地校验
- *   （quote 必须是原文子串、canonicalKey 必须由 label 归一化、同键去重）→
+ *   （quote 必须是原文子串、label 必须像一个知识点名称、canonicalKey 必须由 label 归一化、同键去重）→
  *   用户在确认屏逐条改 claim / 删除 / 补充 → 确认后才进测量。
  *
  * 降级（§11.3）：模型给的 quote 对不上原文时**丢弃该条并记警告**，绝不改写原文去凑；
  * 全部丢弃时再要一次（bypassCache），仍失败则返回空断言，由用户手动补充（不阻断流程）。
  */
 import { canonicalKeyOf } from '@/lib/canonicalKey';
+import { isLikelyConceptLabel } from '@/lib/conceptLabel';
 import { isQuoteFromRawText, stripWhitespace } from '@/lib/quote';
 import type { Claim, ExtractedClaim, SelfReport } from '@/types';
 
@@ -68,7 +69,7 @@ function isAbortFailure(error: unknown): boolean {
 
 /**
  * 本地校验 + 归一化（纯函数，单测直测）：
- * - quote 非原文子串 → 丢弃（reason 说明）；
+ * - quote 非原文子串，或 label 是整句自述而非知识点名称 → 丢弃（reason 说明）；
  * - canonicalKey 强制 = canonicalKeyOf(label)（§6.6 不变式）；
  * - 同一 canonicalKey 只留 claim 最强的一条；
  * - 超过 20 条截断。
@@ -90,8 +91,18 @@ export function normalizeSelfReportClaims(
       });
       continue;
     }
-    const canonicalKey = canonicalKeyOf(claim.label);
-    const normalized: ExtractedClaim = { canonicalKey, label: claim.label, claim: claim.claim, quote: claim.quote.trim() };
+    if (!isLikelyConceptLabel(claim.label)) {
+      dropped.push({
+        label: claim.label,
+        claim: claim.claim,
+        quote: claim.quote,
+        reason: '它更像一句自述，不是可独立提问的知识点名称',
+      });
+      continue;
+    }
+    const label = claim.label.trim();
+    const canonicalKey = canonicalKeyOf(label);
+    const normalized: ExtractedClaim = { canonicalKey, label, claim: claim.claim, quote: claim.quote.trim() };
     const existing = kept.get(canonicalKey);
     if (existing === undefined) {
       kept.set(canonicalKey, normalized);
@@ -107,7 +118,7 @@ export function normalizeSelfReportClaims(
     claimsOut = claimsOut.slice(0, MAX_CLAIMS);
   }
   if (dropped.length > 0) {
-    warnings.push(dropped.length + ' 条断言对不上自述原文，已丢弃，可在确认屏手动补充。');
+    warnings.push('已丢弃 ' + dropped.length + ' 条抽取（引文对不上原文，或不像知识点名称），可在确认屏手动补充。');
   }
   return { claims: claimsOut, dropped, warnings };
 }
@@ -134,12 +145,12 @@ export async function extractSelfReport(
   try {
     parsed = await runOnce(false);
     if (parsed.claims.length === 0 && parsed.dropped.length > 0) {
-      // 全是无效 quote：模型可能整批改写，重试一次仍不行就交给用户手动补。
+      // 全是无效抽取（quote 对不上或把整句自述当概念）：模型可能整批跑偏，重试一次仍不行就交给用户手动补。
       parsed = await runOnce(true);
       if (parsed.claims.length === 0) {
         parsed = {
           ...parsed,
-          warnings: [...parsed.warnings, '自述识别两次都没能对上原文，请手动补充你会的概念。'],
+          warnings: [...parsed.warnings, '自述识别两次都没有得到合格的概念，请手动补充你会的概念。'],
         };
       }
     }

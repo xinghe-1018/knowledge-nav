@@ -1,6 +1,7 @@
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
+import { Modal } from '@/components/ui/Modal';
 import type { MergeConflict } from '@/services/persistence/mergeEngine';
 import type { ExportBundle } from '@/types';
 import { countOf } from './shared';
@@ -17,6 +18,8 @@ export interface ImportDialogProps {
   mergeReview: MergeReviewState | null;
   /** 冲突项显示节点名用（缺了就退回 nodeId）。 */
   nodes: Record<string, { label: string }>;
+  /** 文件选择器关闭后 activeElement 可能是隐藏 input；由数据卡显式传「导入」按钮。 */
+  returnFocusTo?: HTMLElement | null;
   onCancel: () => void;
   onBackToConfirm: () => void;
   onStartMerge: () => void;
@@ -29,15 +32,14 @@ export interface ImportDialogProps {
  * 导入确认（M8.2 原样搬出）+ 合并冲突逐项裁决（H13：先预览，冲突由用户裁决再落库）。
  */
 export function ImportDialog({
-  bundle, fileName, busy, mergeReview, nodes, onCancel, onBackToConfirm, onStartMerge, onConfirmMerge, onOverwrite, onPickResolution,
+  bundle, fileName, busy, mergeReview, nodes, returnFocusTo = null, onCancel, onBackToConfirm, onStartMerge, onConfirmMerge, onOverwrite, onPickResolution,
 }: ImportDialogProps) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="导入确认">
-      <div className="anim-fade absolute inset-0 bg-ink/25" onClick={onCancel} />
+    <Modal labelledBy="import-dialog-title" onClose={onCancel} returnFocusTo={returnFocusTo}>
       <Card className="anim-pop relative z-10 w-full max-w-md shadow-pop">
         {mergeReview !== null ? (
           <>
-            <h3 className="mb-2 flex items-center gap-2 text-base font-semibold"><Icon name="alert" size={17} />合并冲突确认</h3>
+            <h3 id="import-dialog-title" className="mb-2 flex items-center gap-2 text-base font-semibold"><Icon name="alert" size={17} />合并冲突确认</h3>
             <p className="mb-3 text-sm text-ink-soft">以下 {mergeReview.conflicts.length} 项冲突，逐项选择保留哪边（默认导入值）：</p>
             <div className="max-h-64 space-y-2 overflow-auto pr-1">
               {mergeReview.conflicts.map((conflict) => {
@@ -62,7 +64,7 @@ export function ImportDialog({
           </>
         ) : (
           <>
-            <h3 className="mb-2 flex items-center gap-2 text-base font-semibold"><Icon name="upload" size={17} />导入确认</h3>
+            <h3 id="import-dialog-title" className="mb-2 flex items-center gap-2 text-base font-semibold"><Icon name="upload" size={17} />导入确认</h3>
             <p className="mb-3 text-sm text-ink-soft">文件 {fileName}：校验通过（schema / 版本 / checksum）。</p>
             <ul className="space-y-1 text-sm text-ink-soft">
               {(() => {
@@ -83,6 +85,6 @@ export function ImportDialog({
           </>
         )}
       </Card>
-    </div>
+    </Modal>
   );
 }

@@ -8,7 +8,7 @@
  */
 import { conceptConfidence, initialConceptTheta, userMarkConfidence } from '@/services/elo';
 import { useCognitionStore } from '@/stores/cognitionStore';
-import type { Claim, Evidence, EvidenceSource, Mastery } from '@/types';
+import type { Claim, Evidence, EvidenceSource, Mastery, UserNodeState } from '@/types';
 
 /** 内容页停留超过 20s 视为「学过」（§6.4）。 */
 export const STUDIED_DWELL_MS = 20_000;
@@ -119,21 +119,64 @@ export function recordQuizEvidence(nodeId: string, input: QuizEvidenceInput): vo
   state().appendEvidence(nodeId, evidence);
 }
 
+export function activeUserMark(userState: UserNodeState | undefined): UserMark | undefined {
+  if (userState === undefined) return undefined;
+  for (let i = userState.evidence.length - 1; i >= 0; i -= 1) {
+    const evidence = userState.evidence[i];
+    if (evidence.source !== 'user-mark') continue;
+    const value = evidence.delta?.mastery;
+    if (value === 'understood' || value === 'blurry' || value === 'confused') return value;
+  }
+  return undefined;
+}
+
+export interface SetUserMarkResult {
+  /** 同一判断重复按下时不写任何记录，changed=false。 */
+  changed: boolean;
+  /** 撤回这次判断。若期间又写入了新的状态，返回 false 且不覆盖新记录。 */
+  undo: () => boolean;
+}
+
 /**
  * 用户显式标记（最强证据）：直接覆盖 mastery/confidence（§6.4）。
  * 数值来自 elo.USER_MARK_CONFIDENCE：understood 0.95 / blurry 0.5 / confused 0.2。
+ *
+ * 自学判断是「我的当前判断」，不是投票：重复按同一档是 no-op，改选替换之前那条
+ * user-mark（测验/行为证据一条不删），避免 6→7→8 地把同一按钮点成叠加证据。
+ * 返回可撤销句柄；undo 只在状态没有被后续写入改变时恢复整个旧状态。
  */
-export function setUserMark(nodeId: string, mark: UserMark, detail?: string): void {
-  if (!nodeExists(nodeId)) return;
+export function setUserMark(nodeId: string, mark: UserMark, detail?: string): SetUserMarkResult {
+  const noop: SetUserMarkResult = { changed: false, undo: () => false };
+  if (!nodeExists(nodeId)) return noop;
+  state().ensureState(nodeId);
+  const current = state().states[nodeId];
+  if (current === undefined) return noop;
+  if (activeUserMark(current) === mark) return noop;
   const confidence = userMarkConfidence(mark) ?? 0.5;
-  state().appendEvidence(nodeId, {
+  const evidence: Evidence = {
     source: 'user-mark',
     at: Date.now(),
     detail: detail ?? '我标记为「' + USER_MARK_LABEL[mark] + '」',
     delta: { mastery: mark, confidence },
-  });
+  };
+  const next: UserNodeState = {
+    ...current,
+    evidence: [...current.evidence.filter((item) => item.source !== 'user-mark'), evidence],
+    mastery: mark,
+    confidence,
+    lastVisitedAt: evidence.at,
+  };
+  useCognitionStore.setState((store) => ({ states: { ...store.states, [nodeId]: next } }));
+  return {
+    changed: true,
+    undo: () => {
+      // 对象身份是乐观锁：任何 appendEvidence / patchState 都会产生新的 state 对象。
+      if (state().states[nodeId] !== next) return false;
+      useCognitionStore.setState((store) => ({ states: { ...store.states, [nodeId]: current } }));
+      return true;
+    },
+  };
 }
-
 /**
  * 用户纠错：追加 correction 证据并置 node.userFlag.corrected=true（§6.4）。
  * 刻意的取舍：correction 不改 mastery/confidence——它质疑的是「内容对不对」，

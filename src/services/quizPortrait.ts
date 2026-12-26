@@ -93,8 +93,8 @@ export function buildKnowledgePortrait(session: QuizSession, report?: BoundaryRe
   const window = lastWindow(session);
   const parts: string[] = [];
   parts.push('末 ' + window.count + ' 题：对 ' + window.correct + ' / 错 ' + window.wrong + ' / 不会 ' + window.dontKnow + (window.skipped > 0 ? ' / 跳过 ' + window.skipped : ''));
-  if (gaps.length > 0) parts.push('欠缺集中在 ' + gaps.length + ' 个概念，学习时会挂「自测错点」标识');
-  if (strengths.length > 0) parts.push(strengths.length + ' 个概念已稳，可以直接往下钻');
+  if (gaps.length > 0) parts.push(gaps.length + ' 个概念还需要再练，学习时会标出「自测错点」');
+  if (strengths.length > 0) parts.push(strengths.length + ' 个概念已经答对，可以直接往下钻');
   if (gaps.length === 0 && strengths.length === 0) parts.push('样本还太少，先别下结论');
   return { strengths, gaps, untested, window, summary: parts.join('；') + '。' };
 }

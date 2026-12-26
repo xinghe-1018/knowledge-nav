@@ -116,6 +116,11 @@ describe('buildMessages：T2 自述诊断', () => {
     expect(text).toContain('fuzzy');
     expect(text).toContain('confused');
     expect(text).toContain('missing');
+    // label 必须是可独立提问的术语，不能把用户的整句自述当概念。
+    expect(text).toContain('知识点名称');
+    expect(text).toContain('不是一句自述');
+    expect(text).toContain('我看过一些机器学习的科普视频');
+    expect(text).toContain('不要求是原文子串');
   });
 
   it('user 消息原样带上自述原文', () => {

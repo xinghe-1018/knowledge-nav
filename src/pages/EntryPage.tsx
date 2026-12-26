@@ -31,6 +31,7 @@ import {
 import { entryRefreshShortcut, generateSubDirections } from '@/services/directionEngine';
 import type { SubDirectionBatch } from '@/services/directionEngine';
 import { LlmError } from '@/services/llm';
+import { clearEntryDraft, readEntryDraft, saveEntryDraft } from '@/lib/entryDraft';
 import type { IconName } from '@/components/ui/Icon';
 
 /** 方向胶囊图标：按学科给一枚营地路标（未知方向兜底 compass）。 */
@@ -218,7 +219,7 @@ function WizardSteps({ step, onBack }: { step: 1 | 2; onBack: () => void }) {
             >
               <span className={[
                 'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
-                active ? 'bg-accent text-white' : done ? 'bg-success-soft text-success' : 'bg-sunken text-muted',
+                active ? 'bg-accent text-on-solid' : done ? 'bg-success-soft text-success' : 'bg-sunken text-muted',
               ].join(' ')}>
                 {done ? <Icon name="check" size={13} /> : s.n}
               </span>
@@ -236,11 +237,19 @@ const EMPTY_HISTORY: string[][] = [];
 
 export function EntryPage() {
   const navigate = useNavigate();
-  const [step, setStep] = useState<1 | 2>(1);
-  const [path, setPath] = useState<string[]>([]);
+  // 从确认屏 Back 会卸载本页；sessionStorage 里的同标签页草稿让方向和原文还在。
+  const [initialDraft] = useState(readEntryDraft);
+  const [step, setStep] = useState<1 | 2>(initialDraft?.step ?? 1);
+  const [path, setPath] = useState<string[]>(initialDraft?.path ?? []);
   const [custom, setCustom] = useState('');
   const [pending, setPending] = useState<{ label: string; kind: 'top' | 'sub' | 'custom' } | null>(null);
-  const [report, setReport] = useState('');
+  const [report, setReport] = useState(initialDraft?.report ?? '');
+  const [reportError, setReportError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (step === 1 && path.length === 0 && report.length === 0) clearEntryDraft();
+    else saveEntryDraft({ step, path, report });
+  }, [step, path, report]);
 
   // ── M13 定向直达（OUTLINE-M13）──
   const entryDirectEnabled = useSettingsStore((s) => s.entryDirectEnabled);
@@ -493,7 +502,15 @@ export function EntryPage() {
   // 自述原文随路由 state 传给确认屏（不进 URL，避免长文本/敏感内容落在地址栏与历史里）
   const goSelfReport = () => {
     if (!direction) return;
-    navigate('/onboarding?direction=' + q + '&path=' + pathQ, { state: { rawText: report } });
+    const text = report.trim();
+    if (text.length < 4) {
+      setReportError('先写下至少 4 个字的自述；不想写的话，可以直接跳过自述开始小测。');
+      const field = document.getElementById('entry-self-report');
+      if (field instanceof HTMLTextAreaElement) field.focus();
+      return;
+    }
+    setReportError(null);
+    navigate('/onboarding?direction=' + q + '&path=' + pathQ, { state: { rawText: text } });
   };
   const goDirectQuiz = () => { if (direction) navigate('/quiz?direction=' + q + '&entry=direct&path=' + pathQ); };
 
@@ -503,21 +520,6 @@ export function EntryPage() {
         eyebrow="知识导航"
         title="入口"
       />
-
-      {/* 核心循环示意（§9.1 空态说明） */}
-      <Card flush className="mb-6 overflow-hidden">
-        <div className="flex flex-wrap items-center gap-x-1 gap-y-3 px-5 py-4">
-          {LOOP.map((s, i) => (
-            <div key={s.label} className="flex items-center gap-1">
-              <span className="inline-flex items-center gap-2 rounded-md bg-sunken px-3 py-1.5 text-sm text-ink-soft">
-                <Icon name={s.icon} size={15} className="text-accent" />
-                {s.label}
-              </span>
-              {i < LOOP.length - 1 ? <Icon name="chevron-right" size={15} className="text-line-strong" /> : null}
-            </div>
-          ))}
-        </div>
-      </Card>
 
       <WizardSteps step={step} onBack={() => setStep(1)} />
 
@@ -646,11 +648,19 @@ export function EntryPage() {
             </div>
             <TextArea
               className="min-h-28"
+              id="entry-self-report"
               placeholder={'例如：我对「' + direction + '」看过一些科普视频，但数学基础比较模糊……'}
               value={report}
-              onChange={(e) => setReport(e.target.value)}
+              onChange={(e) => { setReport(e.target.value); if (reportError) setReportError(null); }}
               aria-label="自述印象"
+              aria-invalid={reportError ? true : undefined}
+              aria-describedby="entry-self-report-hint"
             />
+            {reportError ? (
+              <p id="entry-self-report-hint" role="alert" className="mt-2 text-xs text-danger">{reportError}</p>
+            ) : (
+              <p id="entry-self-report-hint" className="mt-2 text-xs text-muted">至少写 4 个字；也可以跳过自述，直接小测。</p>
+            )}
             <div className="mt-2 flex items-center justify-between gap-2">
               <button type="button" className="text-xs text-muted underline-offset-2 hover:text-accent hover:underline" onClick={() => setReport(DEMO_SELF_REPORT)}>
                 用示例填充
@@ -673,7 +683,7 @@ export function EntryPage() {
               <span className="text-sm font-medium text-ink">直接小测</span>
             </div>
             <Button variant="secondary" className="w-full" icon={<Icon name="gauge" size={16} />} onClick={goDirectQuiz} disabled={!direction}>
-              直接开始小测
+              跳过自述，直接小测
             </Button>
           </div>
         </Card>
@@ -730,7 +740,7 @@ export function EntryPage() {
           )}
         </Card>
         <Card className="flex items-center justify-between gap-3">
-          <Button size="sm" variant="ghost" icon={<Icon name="upload" size={15} />} onClick={() => navigate('/settings')} title="在设置页导入工作副本">
+          <Button size="sm" variant="ghost" icon={<Icon name="upload" size={15} />} onClick={() => navigate('/settings#data')} title="在设置页导入工作副本">
             导入文件
           </Button>
           <Button size="sm" variant="ghost" icon={<Icon name="settings" size={15} />} onClick={() => navigate('/settings')}>
@@ -738,6 +748,26 @@ export function EntryPage() {
           </Button>
         </Card>
       </div>
+
+      {/* 核心循环示意（§9.1 空态说明）：默认收起，把首屏留给当前动作；内容与入口都保留。 */}
+      <details className="mt-5 text-sm">
+        <summary className="w-fit cursor-pointer select-none rounded-md px-1 py-1 text-muted underline-offset-4 hover:text-ink hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+          了解学习循环
+        </summary>
+        <Card flush className="mt-2 overflow-hidden">
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-3 px-5 py-4">
+            {LOOP.map((s, i) => (
+              <div key={s.label} className="flex items-center gap-1">
+                <span className="inline-flex items-center gap-2 rounded-md bg-sunken px-3 py-1.5 text-sm text-ink-soft">
+                  <Icon name={s.icon} size={15} className="text-accent" />
+                  {s.label}
+                </span>
+                {i < LOOP.length - 1 ? <Icon name="chevron-right" size={15} className="text-line-strong" /> : null}
+              </div>
+            ))}
+          </div>
+        </Card>
+      </details>
 
       {/* 定向直达里点术语联想 → 简介悬浮窗（不建节点、不压栈；详解/在新页打开走 /term）。 */}
       {termSpec !== null ? (

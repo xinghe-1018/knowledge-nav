@@ -130,9 +130,11 @@ const T2_SYSTEM = [
   '   - confused = 明确表示混淆、搞混、理解错了；',
   '   - missing = 用户明说没学过 / 没接触过 / 完全不会。',
   '2) 每条 quote 必须是用户自述原文的原文子串（即原文中连续的一段），必须逐字复制：不得改写、不得纠错、不得拼接、不得跨句拼接；原文没有的表述不能出现在 quote 里。',
-  '3) 每条 extracted 含 canonicalKey / label / claim / quote；canonicalKey 由 label 归一化得到（中文原字、英文小写、去空格与标点）。',
-  '4) 只抽取用户自述里真实提到的概念，不要扩展到没提到的概念；最多 20 条。',
-  '5) 只输出 JSON：{"extracted":[{"canonicalKey","label","claim","quote"}]}，不输出解释、不要 Markdown 代码块。',
+  '3) label 必须是一个可独立学习、可单独出题的知识点名称（如「梯度下降」「正则化」「Transformer」，通常 2–24 字），不是一句自述。禁止把主谓句、学习经历、程度评价当 label，例如「我看过一些机器学习的科普视频」「做过两个小项目」「但对损失函数和过拟合的理解很混淆」。',
+  '   label 可以去掉「我学过 / 但 / 对这些」等自述外壳，不要求是原文子串；quote 才是逐字原文证据。同一句里有多个概念就分别成条；无法收束成一个知识点名称的整句不要输出。',
+  '4) 每条 extracted 含 canonicalKey / label / claim / quote；canonicalKey 由最终 label 归一化得到（中文原字、英文小写、去空格与标点）。',
+  '5) 只抽取用户自述里真实提到的概念，不要扩展到没提到的概念；最多 20 条。',
+  '6) 只输出 JSON：{"extracted":[{"canonicalKey","label","claim","quote"}]}，不输出解释、不要 Markdown 代码块。',
 ].join('\n');
 
 const t2Spec: TaskPromptSpec = {
@@ -149,7 +151,7 @@ const t2Spec: TaskPromptSpec = {
       '- selfReport（用户自述原文，逐字未改动，共 ' + selfReport.length + ' 字）：',
       quotedBlock(selfReport),
       '',
-      '抽取要求：quote 只能从 <<< 与 >>> 之间逐字复制一段连续原文；不得改写、不得拼接、不得跨句拼接。',
+      '抽取要求：label 是一个可独立提问的知识点名称，不是整句自述；quote 只能从 <<< 与 >>> 之间逐字复制一段连续原文，不得改写、不得拼接、不得跨句拼接。',
       '只输出 JSON：{"extracted":[{"canonicalKey","label","claim","quote"}]}，claim ∈ knows/fuzzy/confused/missing。',
     ].join('\n');
   },

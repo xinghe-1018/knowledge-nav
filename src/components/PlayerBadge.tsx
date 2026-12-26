@@ -42,7 +42,7 @@ export function PlayerBadge() {
         aria-expanded={open}
         aria-haspopup="dialog"
         title={'学者等级 Lv.' + progress.current.level + ' ' + progress.current.title + ' · 点开看升级进度'}
-        className="sticker flex items-center gap-1.5 rounded-full bg-wood px-2.5 py-1 text-[11px] font-extrabold text-white pressable hover:bg-wood/90"
+        className="sticker flex items-center gap-1.5 rounded-full bg-wood px-2.5 py-1 text-[11px] font-extrabold text-on-solid pressable hover:bg-wood/90"
       >
         <Icon name="star" size={12} />
         Lv.{progress.current.level} {progress.current.title}

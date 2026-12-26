@@ -103,7 +103,7 @@ export function AboutCard() {
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {channel === 'desktop' && release.installerUrl !== undefined ? (
               <a
-                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-sm font-medium text-surface"
+                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-sm font-medium text-on-solid"
                 href={release.installerUrl}
                 target="_blank"
                 rel="noreferrer"
@@ -112,7 +112,7 @@ export function AboutCard() {
               </a>
             ) : (
               <a
-                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-sm font-medium text-surface"
+                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-sm font-medium text-on-solid"
                 href={NPM_PACKAGE_URL}
                 target="_blank"
                 rel="noreferrer"

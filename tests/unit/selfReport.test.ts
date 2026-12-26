@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalKeyOf } from '@/lib/canonicalKey';
+import { isLikelyConceptLabel } from '@/lib/conceptLabel';
 import type { ExtractedClaim } from '@/types';
 import {
   addManualClaim,
@@ -46,6 +47,42 @@ describe('quote 必须是自述原文子串（§7.2 T2）', () => {
   it('改写/拼接/跨句拼接的引文一律不通过', () => {
     expect(isQuoteFromRawText('我会梯度下降', RAW)).toBe(false);
     expect(isQuoteFromRawText('我学过一些机器学习矩阵这片我很熟', RAW)).toBe(false);
+  });
+});
+
+describe('label 必须是知识点名称（自述句不得进入测量）', () => {
+  it('整句自述、学习经历和程度评价不算知识点名称', () => {
+    for (const label of [
+      '我看过一些机器学习的科普视频',
+      '知道梯度下降大概是沿负梯度方向更新参数',
+      '但数学比较模糊',
+      '没系统学过线性代数和偏导数',
+      '做过两个小项目',
+      '调过学习率',
+      '对损失函数和过拟合的理解很混淆',
+      '线性代数能自己推导',
+      '我对线性代数的理解很模糊',
+    ]) {
+      expect(isLikelyConceptLabel(label), label).toBe(false);
+    }
+  });
+
+  it('合法术语不被误拦（含「比较」「自我」「过」等字样的真实概念）', () => {
+    for (const label of ['梯度下降', 'Transformer', '比较文学', '自我效能', '过拟合', '随机梯度下降', 'C++', 'SQL 与查询优化', '卷积神经网络', 'Adam 优化器']) {
+      expect(isLikelyConceptLabel(label), label).toBe(true);
+    }
+  });
+
+  it('规范化时丢弃整句 label，保留同一条自述里的合法概念并给出原因', () => {
+    const raw = '我看过一些机器学习的科普视频，也学过梯度下降。';
+    const parsed = normalizeSelfReportClaims(raw, [
+      claimOf('梯度下降', 'knows', '也学过梯度下降'),
+      claimOf('我看过一些机器学习的科普视频', 'knows', '我看过一些机器学习的科普视频'),
+    ]);
+    expect(parsed.claims.map((item) => item.label)).toEqual(['梯度下降']);
+    expect(parsed.dropped).toHaveLength(1);
+    expect(parsed.dropped[0]?.reason).toContain('知识点名称');
+    expect(parsed.warnings.join('')).toContain('已丢弃');
   });
 });
 

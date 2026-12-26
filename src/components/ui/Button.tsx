@@ -5,10 +5,10 @@ type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 type Size = 'sm' | 'md' | 'lg';
 
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-teal text-white hover:bg-teal/90 btn-solid sticker',
+  primary: 'bg-teal text-on-solid hover:bg-teal/90 btn-solid sticker',
   secondary: 'bg-surface text-ink border border-line-strong hover:bg-sunken sticker',
   ghost: 'text-ink-soft hover:bg-sunken hover:text-ink',
-  danger: 'bg-danger text-white hover:bg-danger/90 sticker',
+  danger: 'bg-danger text-on-solid hover:bg-danger/90 sticker',
 };
 
 const SIZES: Record<Size, string> = {
@@ -39,7 +39,7 @@ export function Button({
       className={[
         'inline-flex items-center justify-center rounded-full font-medium',
         'pressable select-none',
-        'disabled:opacity-50 disabled:pointer-events-none',
+        'disabled:pointer-events-none disabled:border-line disabled:bg-sunken disabled:text-ink-soft disabled:shadow-none',
         VARIANTS[variant],
         SIZES[size],
         className ?? '',

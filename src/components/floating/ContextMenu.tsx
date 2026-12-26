@@ -92,7 +92,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
           onMouseEnter={() => setActive(index)}
           className={[
             'flex w-full items-center gap-2 px-3 text-left text-sm transition-colors',
-            'h-9 disabled:cursor-not-allowed disabled:opacity-40',
+            'h-9 disabled:cursor-not-allowed disabled:text-muted',
             item.danger ? 'text-danger' : 'text-ink',
             active === index && !item.disabled ? 'bg-sunken' : 'hover:bg-sunken',
           ].join(' ')}

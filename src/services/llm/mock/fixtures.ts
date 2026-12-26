@@ -1,4 +1,5 @@
 import { canonicalKeyOf, normalizeLabel } from '@/lib/canonicalKey';
+import { isLikelyConceptLabel } from '@/lib/conceptLabel';
 import type { CandidateItem, Claim, QuizDifficulty, Relation } from '@/types';
 import type {
   T1Input,
@@ -101,34 +102,79 @@ function inferClaim(segment: string): Claim {
   if (/(没学过|没接触|没系统|没看过|零基础)/u.test(segment)) return 'missing';
   if (/(不懂|不会|混乱|混淆|说不清|讲不清)/u.test(segment)) return 'confused';
   if (/(模糊|大概|好像|不熟|忘了|记不清)/u.test(segment)) return 'fuzzy';
-  if (/(学过|看过|了解|做过|用过|上手)/u.test(segment)) return 'knows';
+  if (/(知道|学过|看过|了解|做过|用过|上手)/u.test(segment)) return 'knows';
   return 'fuzzy';
 }
 
-export function mockT2(input: T2Input): T2Output {
-  const segments = input.selfReport
-    .split(/[，。！？；、\n\r]+/u)
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length >= 2 && input.selfReport.includes(segment));
+/**
+ * 自述里高频出现、但不在方向分类或 T5 相关概念表里的词。mock 的 T2 只认这些已知概念，
+ * 不再按逗号/句号切句子后把整句当概念。真正的开放域概念抽取由 T2 的真模型接口负责。
+ */
+const SELF_REPORT_COMMON_CONCEPTS = [
+  '偏导数', '导数', '梯度', '矩阵', '向量', '概率', '统计', '微积分', '极限', '方差', '偏差',
+  '线性回归', '逻辑回归', '决策树', '随机森林', '支持向量机', 'SVM', '朴素贝叶斯', '神经网络',
+  '反向传播', '卷积神经网络', 'Transformer', '自然语言处理', '计算机视觉', '训练集', '测试集', '验证集',
+  '模型评估', '过拟合', '欠拟合', '泛化', '正则化', '特征工程', '学习率', '损失函数', '梯度下降',
+  '随机梯度下降', '监督学习', '无监督学习', '强化学习', '深度学习', '机器学习', '人工智能', '数据结构与算法',
+  '排序', '哈希表', '链表', '二叉树', '递归', 'SQL', 'Python', 'C++', 'Java',
+];
 
+const SELF_REPORT_SEGMENT_BREAK = /[，。！？；、\n\r]/u;
+
+function selfReportVocabulary(): string[] {
+  return Array.from(new Set([
+    ...Object.keys(SUB_DIRECTION_MAP),
+    ...Object.values(SUB_DIRECTION_MAP).flat(),
+    ...Object.keys(RELATED_CONCEPTS),
+    ...Object.values(RELATED_CONCEPTS).flatMap((seeds) => seeds.map((seed) => seed.label)),
+    ...SELF_REPORT_COMMON_CONCEPTS,
+  ]));
+}
+
+/** 取命中概念所在的原始分句作为 quote：它一定是原文的连续子串。 */
+function selfReportQuoteAt(text: string, start: number, end: number): string {
+  let left = start;
+  let right = end;
+  while (left > 0 && !SELF_REPORT_SEGMENT_BREAK.test(text[left - 1] ?? '')) left -= 1;
+  while (right < text.length && !SELF_REPORT_SEGMENT_BREAK.test(text[right] ?? '')) right += 1;
+  return text.slice(left, right).trim();
+}
+
+export function mockT2(input: T2Input): T2Output {
+  const text = input.selfReport;
+  const lowered = text.toLowerCase();
+  const candidates: Array<{ label: string; start: number; end: number }> = [];
+  for (const label of selfReportVocabulary()) {
+    const needle = label.toLowerCase();
+    if (!isLikelyConceptLabel(label)) continue;
+    let from = 0;
+    while (from <= lowered.length - needle.length) {
+      const start = lowered.indexOf(needle, from);
+      if (start < 0) break;
+      candidates.push({ label, start, end: start + needle.length });
+      from = start + needle.length;
+    }
+  }
+  // 先长词后短词：命中「随机梯度下降」后，不再把它里面的「梯度下降」重复抽成另一条。
+  candidates.sort((a, b) => (b.end - b.start) - (a.end - a.start) || a.start - b.start);
+  const taken: Array<[number, number]> = [];
+  const chosen: Array<{ label: string; start: number }> = [];
+  for (const candidate of candidates) {
+    if (taken.some(([start, end]) => candidate.start < end && candidate.end > start)) continue;
+    taken.push([candidate.start, candidate.end]);
+    chosen.push({ label: candidate.label, start: candidate.start });
+  }
+  chosen.sort((a, b) => a.start - b.start);
   const seen = new Set<string>();
-  const extracted = segments
-    .map((segment) => {
-      const label = segment.length > 18 ? segment.slice(0, 18) : segment;
-      return {
-        // canonicalKey 必须由最终 label 归一化（§6.6 不变式），不能用截断前整段
-        canonicalKey: canonicalKeyOf(label),
-        label,
-        claim: inferClaim(segment),
-        quote: segment,
-      };
-    })
-    .filter((claim) => {
-      if (seen.has(claim.canonicalKey)) return false;
-      seen.add(claim.canonicalKey);
-      return true;
-    })
-    .slice(0, 8);
+  const extracted: T2Output['extracted'] = [];
+  for (const match of chosen) {
+    const canonicalKey = canonicalKeyOf(match.label);
+    if (seen.has(canonicalKey)) continue;
+    const quote = selfReportQuoteAt(text, match.start, match.start + match.label.length);
+    seen.add(canonicalKey);
+    extracted.push({ canonicalKey, label: match.label, claim: inferClaim(quote), quote });
+    if (extracted.length >= 20) break;
+  }
   return { extracted };
 }
 

@@ -107,7 +107,7 @@ test.describe('入口向导（H1 双入口）', () => {
   test('直选路径：选方向 → 直接小测 → 进入测量页', async ({ page }) => {
     await pickDirection(page);
     await expect(page.getByText('基准方向：')).toBeVisible();
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await expect(page).toHaveURL(/\/quiz\?direction=/);
     await expect(page.getByRole('heading', { level: 1 })).toContainText('自适应小测量');
     await expect(page.getByText('直选路径').first()).toBeVisible();
@@ -146,7 +146,7 @@ test.describe('入口向导（H1 双入口）', () => {
   test('方向可逐级细分，第二步以所选子方向为基准', async ({ page }) => {
     await pickDirection(page, ['计算机', '人工智能', '机器学习']);
     await expect(page.getByText('计算机 / 人工智能 / 机器学习')).toBeVisible();
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await expect(page).toHaveURL(/direction=%E6%9C%BA%E5%99%A8%E5%AD%A6%E4%B9%A0/);
     await expect(page.getByText('计算机 / 人工智能 / 机器学习').first()).toBeVisible();
   });
@@ -155,7 +155,7 @@ test.describe('入口向导（H1 双入口）', () => {
 test.describe('测量 → 边界报告 → 内容 → 候选（核心闭环）', () => {
   test('走完测量并得到可进入的报告，进入节点后出现正文与候选', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await expect(page.getByRole('heading', { name: '认知边界报告' })).toBeVisible();
     await expect(page.getByText('各概念掌握度')).toBeVisible();
@@ -172,8 +172,11 @@ test.describe('测量 → 边界报告 → 内容 → 候选（核心闭环）',
     await expect(example).toContainText('先看个例子');
     await expect(example.locator('p').nth(1)).not.toBeEmpty();
     // 候选卡片：编号 + 关系标签（m08325 删掉「候选只是预节点」那句小字说明）
-    // 游戏化 HUD：XP 条（progressbar）+ 顶栏等级徽章
-    await expect(page.getByRole('progressbar').first()).toBeVisible();
+    // 游戏化 HUD：XP 条（progressbar）随 U11 收进「更多状态与学习记录」，展开后还在；顶栏等级徽章仍常驻
+    const stateDetails = page.locator('article details').filter({ hasText: '更多状态与学习记录' }).first();
+    await expect(stateDetails.getByRole('progressbar')).toBeHidden();
+    await stateDetails.locator('summary').click();
+    await expect(stateDetails.getByRole('progressbar')).toBeVisible();
     await expect(page.getByText(/Lv\.\d/).first()).toBeVisible();
     const candidate = page.locator('aside button').nth(1);
     await expect(candidate).toBeVisible();
@@ -181,7 +184,7 @@ test.describe('测量 → 边界报告 → 内容 → 候选（核心闭环）',
 
   test('点候选生成新节点并压栈，回退可回到上一节点（H6 只退视图）', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.getByText('继续探索')).toBeVisible();
@@ -198,7 +201,7 @@ test.describe('测量 → 边界报告 → 内容 → 候选（核心闭环）',
 
   test('节点页刷新后从本机工作副本恢复（不重生成内容）', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.locator('main h1').first()).toContainText('计算机');
@@ -215,7 +218,7 @@ test.describe('测量 → 边界报告 → 内容 → 候选（核心闭环）',
 test.describe('快速整页导航不丢工作副本（write-through 回归）', () => {
   test('进入节点后立刻整页跳知识树/跳回节点，数据仍在', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.locator('main h1').first()).toContainText('计算机');
@@ -233,7 +236,7 @@ test.describe('快速整页导航不丢工作副本（write-through 回归）', 
 
   test('改主题后立刻整页导航，暗色与学习记录都保留', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.getByText('继续探索')).toBeVisible();
@@ -252,7 +255,7 @@ test.describe('快速整页导航不丢工作副本（write-through 回归）', 
 test.describe('知识树与谱系', () => {
   test('跑完一次闭环后知识树出现节点与统计', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.getByText('继续探索')).toBeVisible();
@@ -265,7 +268,7 @@ test.describe('知识树与谱系', () => {
 
   test('节点页打开谱系：用「学习记录 / 掌握度分布」，不再混用抽屉与内部口径', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.getByText('继续探索')).toBeVisible();
@@ -296,7 +299,7 @@ test.describe('知识树与谱系', () => {
 test.describe('知识树层级与密度（m02962）', () => {
   test('正文关键词下钻会记录父子关系，树上不重叠、标签不被截断', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.getByText('继续探索')).toBeVisible();
@@ -496,17 +499,28 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
     await page.getByLabel('主题').selectOption('light');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
-    // M8.2：mock 开关随「模型」分组走（旧版四张卡全展开时不分组）
+    // U10：先给「先用示例试试」这一项决定；真实连接字段和高级设置默认收起
     await gotoSettingsTab(page, 'model');
-    await expect(page.getByRole('switch', { name: 'mock 模式' })).toHaveAttribute('aria-checked', 'true');
+    const sampleSwitch = page.getByRole('switch', { name: '先用示例试试' });
+    await expect(sampleSwitch).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByLabel('API Key', { exact: true })).toHaveCount(0);
+    const modelAdvanced = page.locator('details').filter({ hasText: '高级设置：测试连接' }).first();
+    await expect(modelAdvanced.getByLabel('显示悬浮球')).toBeHidden();
+    await sampleSwitch.click();
+    await expect(sampleSwitch).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByLabel('API Key', { exact: true })).toBeVisible();
+    await expect(modelAdvanced.getByLabel('显示悬浮球')).toBeHidden();
   });
 
   test('厂商预设：openai 预填端点/模型，custom 保留当前值并可手改（刷新后恢复）', async ({ page }) => {
     await page.goto('/settings');
+    const sampleSwitch = page.getByRole('switch', { name: '先用示例试试' });
+    await expect(sampleSwitch).toHaveAttribute('aria-checked', 'true');
+    await sampleSwitch.click();
+    await expect(sampleSwitch).toHaveAttribute('aria-checked', 'false');
     const provider = page.getByLabel('厂商预设（OpenAI 兼容）');
     await expect(provider).toHaveValue('deepseek');
-    // mock 模式下预设仍可选并预填，输入框也可预填/手改（不烧 token）
-    await expect(page.getByRole('switch', { name: 'mock 模式' })).toHaveAttribute('aria-checked', 'true');
+    // 关掉示例（不发起任何调用）后，预设可选并预填，输入框也可预填/手改
     await provider.selectOption('openai');
     await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue('https://api.openai.com/v1');
     await expect(page.getByLabel('Model', { exact: true })).toHaveValue('gpt-4o-mini');
@@ -523,10 +537,11 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
     await page.getByLabel('Base URL', { exact: true }).fill('https://my-gateway.example.com/v1');
     await page.getByLabel('Model', { exact: true }).fill('my-custom-model');
     await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue('https://my-gateway.example.com/v1');
-    await expect(page.getByRole('switch', { name: 'mock 模式' })).toHaveAttribute('aria-checked', 'true');
+    await expect(sampleSwitch).toHaveAttribute('aria-checked', 'false');
 
     // provider 与手改端点经 localStorage 镜像 / Dexie 恢复，刷新后仍在
     await page.reload();
+    await expect(page.getByRole('switch', { name: '先用示例试试' })).toHaveAttribute('aria-checked', 'false');
     await expect(provider).toHaveValue('custom');
     await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue('https://my-gateway.example.com/v1');
     await expect(page.getByLabel('Model', { exact: true })).toHaveValue('my-custom-model');
@@ -534,6 +549,7 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
 
   test('千问 Token Plan 预设预填套餐端点与旗舰模型', async ({ page }) => {
     await page.goto('/settings');
+    await page.getByRole('switch', { name: '先用示例试试' }).click();
     await page.getByLabel('厂商预设（OpenAI 兼容）').selectOption('qwen-token-plan');
     await expect(page.getByLabel('Base URL', { exact: true })).toHaveValue('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
     await expect(page.getByLabel('Model', { exact: true })).toHaveValue('qwen4-max');
@@ -541,6 +557,9 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
 
   test('测试连接后刷出可访问模型列表（mock 确定性），点胶囊即改 Model', async ({ page }) => {
     await page.goto('/settings');
+    const advanced = page.locator('details').filter({ hasText: '高级设置：测试连接' }).first();
+    await expect(advanced.getByRole('button', { name: '测试连接' })).toBeHidden();
+    await advanced.locator('summary').click();
     await page.getByRole('button', { name: '测试连接' }).click();
     const list = page.getByRole('listbox', { name: '可访问模型列表' });
     await expect(list).toBeVisible();
@@ -549,8 +568,10 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
     const target = options.nth(1);
     const id = ((await target.textContent()) ?? '').trim();
     await target.click();
-    await expect(page.getByLabel('Model', { exact: true })).toHaveValue(id);
     await expect(target).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByText(/示例模式：不用真实连接。/)).toBeVisible();
+    await page.getByRole('switch', { name: '先用示例试试' }).click();
+    await expect(page.getByLabel('Model', { exact: true })).toHaveValue(id);
     // 换厂商后旧列表立即失效
     await page.getByLabel('厂商预设（OpenAI 兼容）').selectOption('openai');
     await expect(list).toHaveCount(0);
@@ -628,10 +649,10 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
   test('清空工作副本需两次确认', async ({ page }) => {
     await gotoSettingsTab(page, 'data');
     await page.getByRole('button', { name: '清空工作副本' }).click();
-    await expect(page.getByRole('dialog', { name: '清空确认' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: '清空工作副本？' })).toBeVisible();
     await expect(page.getByText('清空工作副本？')).toBeVisible();
     await page.getByRole('button', { name: '取消' }).click();
-    await expect(page.getByRole('dialog', { name: '清空确认' })).toBeHidden();
+    await expect(page.getByRole('dialog', { name: '清空工作副本？' })).toBeHidden();
   });
 });
 
@@ -639,7 +660,7 @@ test.describe('设置 / 导出 / 导入（M4）', () => {
 test.describe('正文标记导航（H8 / H10）', () => {
   test('H8：内联术语 → 悬浮窗看简介不压栈（URL 不变），「在新页打开」才压栈进 /term（H9）', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.locator('main h1').first()).toContainText('计算机');
@@ -669,7 +690,7 @@ test.describe('正文标记导航（H8 / H10）', () => {
 
   test('悬浮窗可缩放：拖右下角 / 方向键，尺寸记住，下缘无投影（m12289 / m12312）', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await page.locator('main').getByRole('button', { name: /相关术语：算法/ }).click();
@@ -707,7 +728,7 @@ test.describe('正文标记导航（H8 / H10）', () => {
 
   test('H9+：术语里再进一个术语，回退按钮显示「返回上一个术语」并回到上一个术语（m04513）', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await page.locator('main').getByRole('button', { name: /相关术语：算法/ }).click();
@@ -737,7 +758,7 @@ test.describe('正文标记导航（H8 / H10）', () => {
 
   test('H10：内联关键词 → 新建/复用节点并压栈下钻，回退回原节点', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.locator('main h1').first()).toContainText('计算机');
@@ -755,7 +776,7 @@ test.describe('正文标记导航（H8 / H10）', () => {
 test.describe('知识树手动合并（§6.6）', () => {
   test('合并模式：先点重复节点再点目标 → 确认 → 节点数减少、边/证据重映射', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.getByText('继续探索')).toBeVisible();
@@ -779,7 +800,7 @@ test.describe('知识树手动合并（§6.6）', () => {
     await expect(page.getByText('合并模式：')).toBeVisible();
     await flowNode(childLabel).first().click();
     await flowNode('计算机').first().click();
-    await expect(page.getByRole('dialog', { name: '合并节点确认' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: '合并重复节点' })).toBeVisible();
     await page.getByRole('button', { name: '确认合并' }).click();
     await expect(page.getByText(/已把「/)).toBeVisible();
     await expect(conceptNodes).toHaveCount(before - 1);
@@ -789,7 +810,7 @@ test.describe('知识树手动合并（§6.6）', () => {
 test.describe('测量体验（m01747 / m01751）', () => {
   test('不会记欠缺证据、跳过不记分', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await page.getByRole('button', { name: '不会', exact: true }).click();
     await expect(page.getByText('标记不会').first()).toBeVisible();
     await expect(page.getByText('已答').first()).toContainText('1');
@@ -800,7 +821,7 @@ test.describe('测量体验（m01747 / m01751）', () => {
 
   test('中途离开再回来：续测保留已答进度', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await page.locator('main div.grid button').first().click();
     await expect(page.getByText('已答').first()).toContainText('1');
     await page.getByRole('link', { name: '知识树' }).click();
@@ -816,7 +837,7 @@ test.describe('测量体验（m01747 / m01751）', () => {
 
   test('报告含错点分析与知识画像，欠缺概念在学习页挂标识', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     // 作答顺序保持「先两题选项、最后一题『不会』」——这个顺序决定 mock 的难度轨迹，
     // 先点『不会』会让引擎在第 2 题就触发停止、报告不足 3 题（2026-12-08 实测）。
     // 每一步都等状态（选项可点 / 反馈出现）再动作，避免撞渲染空档。
@@ -856,7 +877,7 @@ test.describe('测量体验（m01747 / m01751）', () => {
 test.describe('成本与错题本（m01858）', () => {
   test('token 消耗跨刷新保留，不随网页刷新清零', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await page.locator('main div.grid button').first().click();
     const parse = (text: string | null): number => {
       const raw = (text ?? '').replace(/[^0-9.]/g, '');
@@ -871,6 +892,12 @@ test.describe('成本与错题本（m01858）', () => {
     };
     const before = await readTokens();
     expect(before).toBeGreaterThan(0);
+    // U10：成本先按学习者要做的事分组，每行是具体动作；T 编号只在悬停提示里备查
+    const costTable = page.locator('table').first();
+    await expect(costTable.getByRole('columnheader', { name: /测量 · 摸清我会什么/ })).toBeVisible();
+    await expect(costTable).toContainText('出下一道测量题');
+    await expect(costTable).not.toContainText('T3');
+    await expect(costTable).not.toContainText('方向分解');
     // 等 write-through 真落进 IndexedDB 再刷新（固定 400ms 在负载高时会假失败，m06717）
     await expect
       .poll(
@@ -908,7 +935,7 @@ test.describe('成本与错题本（m01858）', () => {
 
   test('错题本：出过的题存本机，可免费重练', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await page.getByRole('button', { name: '不会', exact: true }).click();
     await page.goto('/mistakes');
     await expect(page.getByRole('heading', { name: '错题本' })).toBeVisible();
@@ -942,7 +969,7 @@ test.describe('可点性（m01966）', () => {
 test.describe('正文列表排版（m02376 错位回归）', () => {
   test('列表项开头加粗标签保持单行，不被压成 1 字宽竖排', async ({ page }) => {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page).toHaveURL(/\/node\//);
@@ -1022,6 +1049,10 @@ test.describe('学科分图与重叠（m04332）', () => {
     // 打开重叠知识点：内容页也告诉用户它和另一门学科重叠
     await page.locator('.react-flow__node', { hasText: '线性代数' }).click();
     await expect(page).toHaveURL(/\/node\//);
+    // U11：元数据与审计状态默认折叠，展开后全部仍在。
+    const nodeDetails = page.locator('details').filter({ hasText: '更多状态与学习记录' }).first();
+    await expect(nodeDetails).toBeVisible();
+    await nodeDetails.locator('summary').click();
     await expect(page.getByText('学科 计算机 · 数学')).toBeVisible();
     await expect(page.getByText('跨学科重叠')).toBeVisible();
   });
@@ -1347,9 +1378,12 @@ test.describe('难度：知识树按难易排序 + 学习时标注（m06170）',
       expect(upper).toBeLessThan(lower);
     }
 
-    // 学习过程中标注：节点页标题旁有「难度 深入 4/5」
+    // 学习过程中标注：节点页的「更多状态与学习记录」展开后有「难度 深入 4/5」
     await page.goto('/node/diff-rl');
     const nodeArticle = page.locator('article');
+    const details = nodeArticle.locator('details').filter({ hasText: '更多状态与学习记录' }).first();
+    await expect(details).toBeVisible({ timeout: 15000 });
+    await details.locator('summary').click();
     await expect(nodeArticle.getByRole('img', { name: /难度 深入（4\/5）/ }).first()).toBeVisible({ timeout: 15000 });
 
     // 术语也带难度（术语难度 = 提到它的知识点里最难的一个）
@@ -1651,7 +1685,7 @@ test.describe('书签：想学清单与回到收藏处（m09891）', () => {
   /** 走到第一个知识点页（有正文与候选）。 */
   async function openFirstNode(page: Page): Promise<void> {
     await pickDirection(page);
-    await page.getByRole('button', { name: '直接开始小测' }).click();
+    await page.getByRole('button', { name: '跳过自述，直接小测' }).click();
     await answerUntilReport(page);
     await page.getByRole('button', { name: '进入' }).first().click();
     await expect(page.getByText('继续探索')).toBeVisible();
@@ -1764,7 +1798,8 @@ test.describe('书签：想学清单与回到收藏处（m09891）', () => {
     // 接缝处不再透出父级纸底，也不会出现「只填了一半」
     // 关键词胶囊外层是 span.kn-capsule；术语胶囊是 button.kn-capsule（单按钮，别混淆）
     const shell = page.locator('article span.kn-capsule').first();
-    await expect(shell).toHaveCSS('background-color', 'rgb(63, 125, 78)');
+    // U7 把 teal 调深，保证白字对比度；仍应是实心绿底
+    await expect(shell).toHaveCSS('background-color', 'rgb(56, 111, 70)');
     await expect(shell).toHaveCSS('overflow', 'hidden');
     expect(
       await shell.evaluate((el) => el.querySelector('button') !== null && getComputedStyle(el.querySelector('button') as HTMLElement).backgroundColor),
@@ -2061,9 +2096,13 @@ test.describe('设置页分组与检查更新（M8.2 / M8.3）', () => {
     for (const label of ['模型', '学习', '数据', '成本', '关于']) {
       await expect(tablist.getByRole('tab', { name: label, exact: true })).toBeVisible();
     }
-    // 默认「模型」：不写 hash，面板里有密钥输入
+    // 默认「模型」：不写 hash，先只问「先用示例试试」；连接字段默认收起
     await expect(tablist.getByRole('tab', { name: '模型', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('tabpanel')).toHaveAttribute('id', 'panel-model');
+    const sampleSwitch = page.getByRole('switch', { name: '先用示例试试' });
+    await expect(sampleSwitch).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByLabel('API Key', { exact: true })).toHaveCount(0);
+    await sampleSwitch.click();
     await expect(page.getByLabel('API Key', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Base URL', { exact: true })).toBeVisible();
 
@@ -2552,7 +2591,7 @@ test.describe('定向直达（m13067）', () => {
     await expect(page.getByRole('button', { name: '直接学这个方向' })).toHaveCount(0);
     await page.getByRole('button', { name: /下一步/ }).click();
     await expect(page.getByText('基准方向：')).toBeVisible();
-    await expect(page.getByRole('button', { name: '直接开始小测' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '跳过自述，直接小测' })).toBeVisible();
     await expect(page.getByRole('button', { name: '进入自述确认' })).toBeVisible();
   });
 

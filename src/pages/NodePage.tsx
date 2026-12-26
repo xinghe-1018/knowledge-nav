@@ -33,7 +33,7 @@ import { generateCandidateBatch } from '@/services/candidateEngine';
 import { openCandidatePage } from '@/services/candidateSelection';
 import { toggleCandidateBookmark, toggleKeywordBookmark, toggleNodeBookmark } from '@/services/bookmarks';
 import { ensureNodeContent, isMockContent } from '@/services/nodeContent';
-import { recordCorrection, recordNodeOpen, recordNodeStudied, setUserMark } from '@/services/genealogy';
+import { activeUserMark, recordCorrection, recordNodeOpen, recordNodeStudied, setUserMark, type UserMark } from '@/services/genealogy';
 import { openNodeContent, openTermDetail, openTree, saveScrollTop, trailEntries } from '@/services/viewNavigator';
 import { openKeyword } from '@/services/keywordNav';
 import type { CandidateBatch, CandidateItem, Confidence, NodeContent, UserNodeState, ViewStackEntry, ViewType } from '@/types';
@@ -108,6 +108,12 @@ export function NodePage() {
   const [candidateNote, setCandidateNote] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  /** 这次 tick 是给哪个节点的刷新：避免换节点后把上一个请求当成本页刷新重烧。 */
+  const refreshForNodeRef = useRef<string | null>(null);
+  /** 本页已换走的批次（最新在末尾），用于和入口页一致地「看回上一批」。 */
+  const [batchHistory, setBatchHistory] = useState<Array<{ batch: CandidateBatch; note: string | null }>>([]);
+  const batchRef = useRef<CandidateBatch | null>(null);
+  const candidateNoteRef = useRef<string | null>(null);
 
   /** 右键菜单（M8.1）：术语/关键词胶囊各一套菜单，锚点是鼠标位置。 */
   const [termMenu, setTermMenu] = useState<{ x: number; y: number; termKey: string } | null>(null);
@@ -117,7 +123,8 @@ export function NodePage() {
   const [drawer, setDrawer] = useState(false);
   const [correctionOpen, setCorrectionOpen] = useState(false);
   const [correctionText, setCorrectionText] = useState('');
-  const [markBusy, setMarkBusy] = useState(false);
+  /** 判断回执：一次操作一条，可撤回；同一判断重复按则是无操作。 */
+  const [markNotice, setMarkNotice] = useState<{ message: string; undo?: () => void } | null>(null);
   /** 书签动作的回执（收藏/取消/重开），显示在顶栏下方。 */
   const [bookmarkNote, setBookmarkNote] = useState<string | null>(null);
   /** M7.1：点正文关键词时的忙碌键与失败提示（以前点了没反应/掉进未知节点页）。 */
@@ -133,6 +140,14 @@ export function NodePage() {
   useEffect(() => { setDirectNoticeDismissed(false); }, [nodeId]);
   const bookmarks = useBookmarkStore((s) => s.bookmarks);
   const bookmarkPending = pendingCount(bookmarks);
+
+  // 换节点：候选和回执属于上一站，不能短暂冒充这一页的现状。
+  useEffect(() => {
+    setBatch(null);
+    setBatchHistory([]);
+    setCandidateNote(null);
+    setMarkNotice(null);
+  }, [nodeId]);
 
   const requestRef = useRef(0);
   const contentAbortRef = useRef<AbortController | null>(null);
@@ -244,9 +259,11 @@ export function NodePage() {
   // 候选批：进入节点生成一批；刷新走 refresh=true（H5 整批换 + 交集≥3 重试）
   useEffect(() => {
     if (nodeId === undefined) return undefined;
+    const isRefresh = refreshForNodeRef.current === nodeId;
+    refreshForNodeRef.current = null;
     // 回退 / 重进已有候选批的节点：复用栈顶记录的 batchId，不重烧 T5（审计 MAJOR-8）。
     // 刷新（refreshTick>0）仍整批重生成（H5）。
-    if (refreshTick === 0) {
+    if (!isRefresh) {
       const stack = useViewStore.getState().stack;
       const top = stack[stack.length - 1];
       const candidateBatch = top?.nodeId === nodeId && top.batchId !== undefined
@@ -267,15 +284,23 @@ export function NodePage() {
     const controller = new AbortController();
     setCandidatesLoading(true);
     setCandidatesError(null);
-    generateCandidateBatch({ parentNodeId: nodeId, signal: controller.signal, ...(refreshTick > 0 ? { refresh: true } : {}) })
+    generateCandidateBatch({ parentNodeId: nodeId, signal: controller.signal, ...(isRefresh ? { refresh: true } : {}) })
       .then((result) => {
         if (cancelled) return;
+        const previous = batchRef.current;
+        const previousNote = candidateNoteRef.current;
+        if (isRefresh && previous !== null && previous.id !== result.batch.id) {
+          setBatchHistory((history) => [...history, { batch: previous, note: previousNote }]);
+        }
+        batchRef.current = result.batch;
         setBatch(result.batch);
         useViewStore.getState().patchTop({ batchId: result.batch.id });
         const notes: string[] = [];
         if (result.filteredOut > 0) notes.push('已过滤 ' + result.filteredOut + ' 个不够格候选（已掌握 / 重复）');
         if (result.regenerated) notes.push('与本批交集过大，已重新生成一次');
-        setCandidateNote(notes.length > 0 ? notes.join(' · ') : null);
+        const note = notes.length > 0 ? notes.join(' · ') : null;
+        candidateNoteRef.current = note;
+        setCandidateNote(note);
       })
       .catch((caught: unknown) => {
         if (cancelled) return;
@@ -288,8 +313,22 @@ export function NodePage() {
   }, [nodeId, refreshTick]);
 
   const refreshCandidates = () => {
-    if (candidatesLoading) return;
+    if (candidatesLoading || nodeId === undefined || refreshForNodeRef.current === nodeId) return;
+    refreshForNodeRef.current = nodeId;
     setRefreshTick((n) => n + 1);
+  };
+
+  /** 看回上一批：恢复当时的五条和过滤回执，并把栈顶指回旧 batch，退出重进也不重烧。 */
+  const showPreviousBatch = () => {
+    if (candidatesLoading) return;
+    const previous = batchHistory[batchHistory.length - 1];
+    if (previous === undefined) return;
+    batchRef.current = previous.batch;
+    candidateNoteRef.current = previous.note;
+    setBatch(previous.batch);
+    setCandidateNote(previous.note);
+    setBatchHistory((history) => history.slice(0, -1));
+    useViewStore.getState().patchTop({ batchId: previous.batch.id });
   };
 
   const openCandidate = async (item: CandidateItem) => {
@@ -423,14 +462,26 @@ export function NodePage() {
     setBookmarkNote(result.added ? '已收藏当前知识点「' + node.label + '」。' : '已取消收藏「' + node.label + '」。');
   };
 
-  const mark = async (value: 'understood' | 'blurry' | 'confused') => {
+  const mark = (value: UserMark) => {
     if (nodeId === undefined) return;
-    setMarkBusy(true);
-    try {
-      setUserMark(nodeId, value);
-    } finally {
-      setMarkBusy(false);
+    const label = (m: UserMark) => MARKS.find(([key]) => key === m)?.[2] ?? m;
+    const previous = activeUserMark(useCognitionStore.getState().states[nodeId]);
+    const result = setUserMark(nodeId, value);
+    if (!result.changed) {
+      setMarkNotice({ message: '现在已是「' + label(value) + '」，这次没有再重复记一笔。' });
+      return;
     }
+    setMarkNotice({
+      message: previous === undefined
+        ? '已记为「' + label(value) + '」。'
+        : '已把判断从「' + label(previous) + '」改为「' + label(value) + '」，旧判断被替换，测验记录仍保留。',
+      undo: () => {
+        const restored = result.undo();
+        setMarkNotice({
+          message: restored ? '已撤销这次标记，恢复到点击前的学习状态。' : '没有撤销：之后又写入了新的学习记录，请以现在的状态为准。',
+        });
+      },
+    });
   };
 
   const submitCorrection = async () => {
@@ -446,15 +497,21 @@ export function NodePage() {
   const quizSessions = useCognitionStore((s) => s.quizSessions);
   const quizGap = node === undefined ? undefined : collectQuizGaps(quizSessions, { mockMode }).get(node.canonicalKey);
   const items = batch?.items ?? [];
-  const currentMark = state?.mastery;
+  /** 按钮回显的是「我按过的判断」，不是 quiz 推断出的掌握度。 */
+  const currentMark = activeUserMark(state);
+  const lastQuizEvidence = [...(state?.evidence ?? [])].reverse().find(
+    (item) => item.source === 'quiz' && item.delta?.mastery !== undefined && item.delta.mastery !== 'unknown',
+  );
 
   // 键盘：1–9 选候选、Shift+1–9 收藏候选、S 收藏当前知识点（m11613 从 B 改过来）、R 刷新、Esc 关浮层（输入框内不拦截）
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      // Ctrl/⌘/Alt+R 是浏览器刷新等系统快捷键：不抢，也不吞默认行为。
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === 'Escape') { setDrawer(false); setCorrectionOpen(false); return; }
-      if (event.key === 'r' || event.key === 'R') { refreshCandidates(); return; }
+      if ((event.key === 'r' || event.key === 'R') && !event.repeat) { refreshCandidates(); return; }
       if (event.key === 's' || event.key === 'S') { bookmarkCurrent(); return; }
       // Shift+数字时 event.key 会变成 !@#…（US 布局），所以用 event.code 认数字行，跨布局一致
       const digit = /^Digit([1-9])$/.exec(event.code);
@@ -521,64 +578,99 @@ export function NodePage() {
   const currentBookmarked = isBookmarked(bookmarks, node.canonicalKey);
   const nodeHeading = (
     <>
-            <div className="mb-1 flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">{node.label}</h1>
-              <button
-                type="button"
-                onClick={bookmarkCurrent}
-                aria-pressed={currentBookmarked}
-                aria-label={currentBookmarked ? '取消收藏当前知识点' : '把当前知识点收进书签（S）'}
-                title={currentBookmarked ? '已在书签里（点一下取消）' : '收进书签，稍后再学（S）'}
-                className={[
-                  'pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 sticker',
-                  currentBookmarked
-                    ? 'border-teal bg-teal text-white'
-                    : 'border-line bg-surface text-muted hover:border-teal/60 hover:text-teal',
-                ].join(' ')}
+      <div className="mb-1 flex flex-wrap items-center gap-2">
+        <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">{node.label}</h1>
+        <button
+          type="button"
+          onClick={bookmarkCurrent}
+          aria-pressed={currentBookmarked}
+          aria-label={currentBookmarked ? '取消收藏当前知识点' : '把当前知识点收进书签（S）'}
+          title={currentBookmarked ? '已在书签里（点一下取消）' : '收进书签，稍后再学（S）'}
+          className={[
+            'pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 sticker',
+            currentBookmarked
+              ? 'border-teal bg-teal text-on-solid'
+              : 'border-line bg-surface text-muted hover:border-teal/60 hover:text-teal',
+          ].join(' ')}
+        >
+          <Icon name={currentBookmarked ? 'bookmark-check' : 'bookmark-plus'} size={15} />
+        </button>
+      </div>
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Badge tone="outline" icon={<MasteryDot mastery={state?.mastery ?? 'unknown'} size={8} />}>
+          当前掌握：{MASTERY_LABEL[state?.mastery ?? 'unknown']}
+        </Badge>
+        <span className="text-xs leading-5 text-muted">
+          {content === null
+            ? '正在准备正文…'
+            : quizGap
+              ? '上次自测有 ' + quizGap.count + ' 处没答对；先读正文，读完后在文末重新判断。'
+              : '读正文；读完后在文末选择「理解」「模糊」或「没懂」。'}
+        </span>
+      </div>
+
+      {/* U11：难度、学科、置信度、历史错题都收进一个可展开的摘要；不删信息，只让首屏先回答「这是什么、下一步做什么」。 */}
+      <details className="mb-4 rounded-md border border-line bg-sunken/40 px-3 py-2.5">
+        <summary className="cursor-pointer text-sm font-medium text-ink-soft">
+          更多状态与学习记录
+          {quizGap ? <span className="ml-2 text-xs font-normal text-warning">自测错点 ×{quizGap.count}</span> : null}
+        </summary>
+        <div className="mt-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="neutral" icon={<Icon name="layers" size={12} />}>粒度 {node.granularity}</Badge>
+            {nodeDifficulty !== undefined ? (
+              <Badge
+                tone="outline"
+                title={
+                  '难度：' + DIFFICULTY_META[nodeDifficulty.level].label + '（' + nodeDifficulty.level + '/5）· '
+                  + DIFFICULTY_META[nodeDifficulty.level].hint
+                  + (nodeDifficulty.source === 'structure'
+                    ? '\n这是按层级估算的（模型还没给这个概念打分）——打开正文后会由模型给出更准的难度。'
+                    : '\n模型根据前置依赖与推理步数判断。')
+                }
+                aria-label={'难度 ' + DIFFICULTY_META[nodeDifficulty.level].label + ' ' + nodeDifficulty.level + '/5'}
               >
-                <Icon name={currentBookmarked ? 'bookmark-check' : 'bookmark-plus'} size={15} />
-              </button>
-              <Badge tone="neutral" icon={<Icon name="layers" size={12} />}>粒度 {node.granularity}</Badge>
-              {nodeDifficulty !== undefined ? (
-                <Badge
-                  tone="outline"
-                  title={
-                    '难度：' + DIFFICULTY_META[nodeDifficulty.level].label + '（' + nodeDifficulty.level + '/5）· '
-                    + DIFFICULTY_META[nodeDifficulty.level].hint
-                    + (nodeDifficulty.source === 'structure'
-                      ? '\n这是按层级估算的（模型还没给这个概念打分）——打开正文后会由模型给出更准的难度。'
-                      : '\n模型根据前置依赖与推理步数判断。')
-                  }
-                  aria-label={'难度 ' + DIFFICULTY_META[nodeDifficulty.level].label + ' ' + nodeDifficulty.level + '/5'}
-                >
-                  <span className="inline-flex items-center gap-1.5"><DifficultyMeter level={nodeDifficulty.level} size="xs" />难度 {DIFFICULTY_META[nodeDifficulty.level].label}</span>
-                </Badge>
-              ) : null}
-              {subjectLabels.length > 0 ? <Badge tone="neutral" icon={<Icon name="book" size={12} />}>学科 {subjectLabels.join(' · ')}</Badge> : null}
-              {subjectLabels.length > 1 ? (
-                <Badge
-                  tone="outline"
-                  icon={<Icon name="link" size={12} />}
-                  title={'跨学科重叠：这个知识点同时属于 ' + subjectLabels.join('、') + '，两门学科的图谱里都会出现它，学习记录也共用同一份（不是两份进度）。'}
-                >
-                  跨学科重叠
-                </Badge>
-              ) : null}
-              {content !== null ? <Badge tone={CONF_TONE[content.confidence]}>{CONF_LABEL[content.confidence]}</Badge> : null}
-              {state ? <Badge tone="outline" icon={<MasteryDot mastery={state.mastery} size={8} />}>{MASTERY_LABEL[state.mastery]}</Badge> : null}
-              {isContentUpdating({ hasContent: content !== null, contentLoading }) && !streamingNow ? (
-                <Badge tone="outline" icon={<Icon name="refresh" size={12} />} title="这份正文需要按最新规则重新生成一次；旧内容先留着看，新内容到了会整块替换。">
-                  更新中
-                </Badge>
-              ) : null}
-              {cacheHit ? <Badge tone="outline" title="这份内容本地已有生成结果，直接复用、没有再花 token。想换一版就点侧栏「重新生成」（会忽略缓存真重烧）。">缓存命中</Badge> : null}
-              {quizGap ? <Badge tone="warning" icon={<Icon name="alert" size={12} />}>自测错点 ×{quizGap.count}</Badge> : null}
-            </div>
-            <p className="mt-1 text-xs text-muted">
-              {node.kind === 'direction' ? '方向' : node.kind === 'term' ? '术语' : '关键词'} · 访问 {state?.visitCount ?? 0} 次
-              {state?.evidence.length ? ' · 证据 ' + state.evidence.length + ' 条' : ''}
-              {content === null ? ' · 正在生成正文…' : ''}
-            </p>
+                <span className="inline-flex items-center gap-1.5"><DifficultyMeter level={nodeDifficulty.level} size="xs" />难度 {DIFFICULTY_META[nodeDifficulty.level].label}</span>
+              </Badge>
+            ) : null}
+            {subjectLabels.length > 0 ? <Badge tone="neutral" icon={<Icon name="book" size={12} />}>学科 {subjectLabels.join(' · ')}</Badge> : null}
+            {subjectLabels.length > 1 ? (
+              <Badge
+                tone="outline"
+                icon={<Icon name="link" size={12} />}
+                title={'跨学科重叠：这个知识点同时属于 ' + subjectLabels.join('、') + '，两门学科的图谱里都会出现它，学习记录也共用同一份（不是两份进度）。'}
+              >
+                跨学科重叠
+              </Badge>
+            ) : null}
+            {content !== null ? <Badge tone={CONF_TONE[content.confidence]}>{CONF_LABEL[content.confidence]}</Badge> : null}
+            {isContentUpdating({ hasContent: content !== null, contentLoading }) && !streamingNow ? (
+              <Badge tone="outline" icon={<Icon name="refresh" size={12} />} title="这份正文需要按最新规则重新生成一次；旧内容先留着看，新内容到了会整块替换。">
+                更新中
+              </Badge>
+            ) : null}
+            {cacheHit ? <Badge tone="outline" title="这份内容本地已有生成结果，直接复用、没有再花 token。想换一版就点侧栏「重新生成」（会忽略缓存真重烧）。">缓存命中</Badge> : null}
+          </div>
+          <p className="text-xs text-muted">
+            {node.kind === 'direction' ? '方向' : node.kind === 'term' ? '术语' : '关键词'} · 访问 {state?.visitCount ?? 0} 次
+            {state?.evidence.length ? ' · 证据 ' + state.evidence.length + ' 条' : ''}
+          </p>
+          <div className="rounded-md border border-line bg-surface p-3">
+            <p className="flex items-center gap-1.5 text-xs font-extrabold text-ink"><Icon name="campfire" size={14} className="text-warning" />这篇的学习进展</p>
+            <XpBar value={state?.confidence ?? 0} label={'掌握 · ' + MASTERY_LABEL[state?.mastery ?? 'unknown']} />
+            <p className="text-[11px] text-muted">证据 {state?.evidence.length ?? 0} 条 · 访问 {state?.visitCount ?? 0} 次</p>
+          </div>
+          {quizGap?.last ? (
+            <Card className="border-2 border-dashed border-warning bg-warning-soft/50 p-4">
+              <p className="flex items-center gap-1.5 text-xs font-extrabold text-warning"><Icon name="alert" size={14} />这关你自测时栽过（{quizGap.count} 次）</p>
+              <p className="mt-2 text-sm text-ink">{quizGap.last.prompt}</p>
+              <p className="mt-1 text-xs text-muted">当时：{quizGap.last.kind === 'dont-know' ? '标记不会' : quizGap.last.userAnswer} · 正确：{quizGap.last.correctAnswer}</p>
+              <p className="mt-1 text-xs leading-5 text-ink-soft">{quizGap.last.explanation}</p>
+              <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="ghost" icon={<Icon name="scroll" size={14} />} onClick={() => navigate('/quiz?session=' + encodeURIComponent(quizGap.sessionId))}>回看那次报告</Button><Button size="sm" variant="ghost" icon={<Icon name="chest" size={14} />} onClick={() => navigate('/mistakes')}>错题本重练</Button></div>
+            </Card>
+          ) : null}
+        </div>
+      </details>
     </>
   );
 
@@ -648,15 +740,6 @@ export function NodePage() {
       {content !== null || streamingNow ? (
         <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
           <article className="peel-in min-w-0">
-            {content !== null && quizGap?.last ? (
-              <Card className="mb-4 border-2 border-dashed border-warning bg-warning-soft/50 p-4">
-                <p className="flex items-center gap-1.5 text-xs font-extrabold text-warning"><Icon name="alert" size={14} />这关你自测时栽过（{quizGap.count} 次）</p>
-                <p className="mt-2 text-sm text-ink">{quizGap.last.prompt}</p>
-                <p className="mt-1 text-xs text-muted">当时：{quizGap.last.kind === 'dont-know' ? '标记不会' : quizGap.last.userAnswer} · 正确：{quizGap.last.correctAnswer}</p>
-                <p className="mt-1 text-xs leading-5 text-ink-soft">{quizGap.last.explanation}</p>
-                <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="ghost" icon={<Icon name="scroll" size={14} />} onClick={() => navigate('/quiz?session=' + encodeURIComponent(quizGap.sessionId))}>回看那次报告</Button><Button size="sm" variant="ghost" icon={<Icon name="chest" size={14} />} onClick={() => navigate('/mistakes')}>错题本重练</Button></div>
-              </Card>
-            ) : null}
             {nodeHeading}
 
             {/* M13.6 定向直达提示条：跳过小测直接进内容页时如实告诉用户，并保留补测入口（H16）。 */}
@@ -714,6 +797,54 @@ export function NodePage() {
             />
 
             {content !== null ? (<>
+            <section id="node-mark" aria-labelledby="node-mark-title" className="mt-6 rounded-lg border border-line bg-surface p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id="node-mark-title" className="mr-1 text-sm font-semibold text-ink">读完了，现在怎么看？</h2>
+                {MARKS.map(([m, icon, text]) => (
+                  <Button
+                    key={m}
+                    size="sm"
+                    variant={currentMark === m ? 'primary' : 'secondary'}
+                    icon={<Icon name={icon} size={14} />}
+                    onClick={() => mark(m)}
+                    aria-pressed={currentMark === m}
+                  >
+                    {text}
+                  </Button>
+                ))}
+                <Button size="sm" variant="ghost" className="ml-auto" icon={<Icon name="alert" size={14} />} onClick={() => setCorrectionOpen((v) => !v)}>
+                  纠错
+                </Button>
+                <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={14} />} loading={contentLoading} onClick={() => void loadContent(true)} title="忽略缓存重新生成（会烧 token）">
+                  重新生成
+                </Button>
+              </div>
+              {markNotice ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-sunken px-3 py-2 text-[13px] text-ink-soft" role="status">
+                  <span className="min-w-0 flex-1">{markNotice.message}</span>
+                  {markNotice.undo ? <Button size="sm" variant="secondary" onClick={markNotice.undo}>撤销</Button> : null}
+                  {!markNotice.undo ? <button type="button" className="rounded px-1 text-xs text-muted underline-offset-2 hover:text-ink hover:underline" onClick={() => setMarkNotice(null)}>知道了</button> : null}
+                </div>
+              ) : null}
+              {lastQuizEvidence?.delta?.mastery ? (
+                <p className="mt-2 text-xs text-muted">此前测验：{MASTERY_LABEL[lastQuizEvidence.delta.mastery]}（历史记录仍在，不会被新判断删除）</p>
+              ) : null}
+              {correctionOpen ? (
+                <div className="mt-3 rounded-md border border-line bg-paper p-3">
+                  <textarea
+                    className="min-h-20 w-full rounded-md border border-line bg-surface p-2.5 text-sm text-ink focus:border-accent-line focus:outline-none"
+                    placeholder="例如：第三段的定义写反了…"
+                    value={correctionText}
+                    onChange={(e) => setCorrectionText(e.target.value)}
+                    aria-label="纠错内容"
+                  />
+                  <div className="mt-2 flex justify-end gap-2">
+                    <Button size="sm" variant="ghost" onClick={() => setCorrectionOpen(false)}>取消</Button>
+                    <Button size="sm" variant="primary" disabled={correctionText.trim().length === 0} onClick={() => void submitCorrection()}>提交并重生成</Button>
+                  </div>
+                </div>
+              ) : null}
+            </section>
             <section className="mt-8 border-t border-line pt-5">
               <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink"><Icon name="book" size={15} className="text-muted" />来源</h2>
               {content.sources.length === 0 ? (
@@ -731,59 +862,22 @@ export function NodePage() {
               )}
             </section>
 
-            <section className="mt-6 rounded-lg border border-line bg-surface p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="mr-1 text-xs text-muted">我现在：</span>
-                {MARKS.map(([m, icon, text]) => (
-                  <Button
-                    key={m}
-                    size="sm"
-                    variant={currentMark === m ? 'primary' : 'secondary'}
-                    loading={markBusy && currentMark !== m}
-                    icon={<Icon name={icon} size={14} />}
-                    onClick={() => void mark(m)}
-                    aria-pressed={currentMark === m}
-                  >
-                    {text}
-                  </Button>
-                ))}
-                <Button size="sm" variant="ghost" className="ml-auto" icon={<Icon name="alert" size={14} />} onClick={() => setCorrectionOpen((v) => !v)}>
-                  纠错
-                </Button>
-                <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={14} />} loading={contentLoading} onClick={() => void loadContent(true)} title="忽略缓存重新生成（会烧 token）">
-                  重新生成
-                </Button>
-              </div>
-              {correctionOpen ? (
-                <div className="mt-3 rounded-md border border-line bg-paper p-3">
-                  <textarea
-                    className="min-h-20 w-full rounded-md border border-line bg-surface p-2.5 text-sm text-ink focus:border-accent-line focus:outline-none"
-                    placeholder="例如：第三段的定义写反了…"
-                    value={correctionText}
-                    onChange={(e) => setCorrectionText(e.target.value)}
-                    aria-label="纠错内容"
-                  />
-                  <div className="mt-2 flex justify-end gap-2">
-                    <Button size="sm" variant="ghost" onClick={() => setCorrectionOpen(false)}>取消</Button>
-                    <Button size="sm" variant="primary" disabled={correctionText.trim().length === 0} onClick={() => void submitCorrection()}>提交并重生成</Button>
-                  </div>
-                </div>
-              ) : null}
-            </section>
             </>) : null}
           </article>
 
           <aside className="min-w-0">
-            <div className="peel-in chip-quest mb-3 space-y-2 rounded-xl border border-line bg-surface p-4 sticker">
-              <p className="flex items-center gap-1.5 text-xs font-extrabold text-ink"><Icon name="campfire" size={14} className="text-warning" />营地状态</p>
-              <XpBar value={state?.confidence ?? 0} label={'掌握 · ' + MASTERY_LABEL[state?.mastery ?? 'unknown']} />
-              <p className="text-[11px] text-muted">证据 {state?.evidence.length ?? 0} 条 · 访问 {state?.visitCount ?? 0} 次</p>
-            </div>
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-ink">继续探索</h2>
-              <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={14} />} onClick={refreshCandidates} loading={candidatesLoading} title="整批换（R）">
-                刷新 <kbd className="ml-1 rounded border border-line px-1 text-[10px] text-muted">R</kbd>
-              </Button>
+              <div className="flex items-center gap-1">
+                {batchHistory.length > 0 ? (
+                  <Button size="sm" variant="ghost" icon={<Icon name="arrow-left" size={14} />} onClick={showPreviousBatch} disabled={candidatesLoading} title="回到上一批候选">
+                    看回上一批
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="ghost" icon={<Icon name="refresh" size={14} />} onClick={refreshCandidates} loading={candidatesLoading} title="整批换（R）">
+                  刷新 <kbd className="ml-1 rounded border border-line px-1 text-[10px] text-muted">R</kbd>
+                </Button>
+              </div>
             </div>
             {candidatesLoading && batch === null ? (
               <div className="space-y-3">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-[72px] animate-pulse-soft rounded-lg bg-sunken" />)}</div>
@@ -807,9 +901,9 @@ export function NodePage() {
                         type="button"
                         disabled={opening !== null}
                         onClick={() => void openCandidate(item)}
-                        className="flex min-w-0 flex-1 items-start gap-3 text-left disabled:opacity-60"
+                        className="flex min-w-0 flex-1 items-start gap-3 text-left disabled:cursor-wait"
                       >
-                        <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line bg-sunken font-mono text-xs font-bold text-muted group-hover:border-accent group-hover:bg-accent group-hover:text-white">
+                        <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line bg-sunken font-mono text-xs font-bold text-muted group-hover:border-accent group-hover:bg-accent group-hover:text-on-solid">
                           {opening === item.canonicalKey ? <Icon name="loader" size={12} className="animate-spin" /> : i + 1}
                         </span>
                         <span className="min-w-0 flex-1">
@@ -839,7 +933,7 @@ export function NodePage() {
                         className={[
                           'pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2',
                           saved
-                            ? 'border-teal bg-teal text-white'
+                            ? 'border-teal bg-teal text-on-solid'
                             : 'border-line bg-sunken text-muted hover:border-teal/60 hover:bg-teal-soft hover:text-teal',
                         ].join(' ')}
                       >
@@ -979,7 +1073,7 @@ function PageTopBar({
         >
           书签
           {bookmarkCount > 0 ? (
-            <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-teal px-1 text-[10px] font-bold leading-none text-white">
+            <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-teal px-1 text-[10px] font-bold leading-none text-on-solid">
               {bookmarkCount}
             </span>
           ) : null}

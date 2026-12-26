@@ -54,10 +54,10 @@ function stripPrefix(children: ReactNode, prefix: string): ReactNode {
 }
 
 const CALLOUTS = {
-  补充说明: { icon: 'chest', tag: '物品', card: 'border-2 border-dashed border-accent bg-accent-soft/40', chip: 'bg-accent text-white' },
-  延伸思考: { icon: 'star', tag: '稀有', card: 'border-2 border-dashed border-rose bg-rose-soft/40', chip: 'bg-rose text-white' },
-  实践建议: { icon: 'flag', tag: '任务', card: 'border-2 border-dashed border-teal bg-teal-soft/40', chip: 'bg-teal text-white' },
-  边界提醒: { icon: 'alert', tag: '陷阱', card: 'border-2 border-dashed border-warning bg-warning-soft/50', chip: 'bg-warning text-white' },
+  补充说明: { icon: 'chest', tag: '物品', card: 'border-2 border-dashed border-accent bg-accent-soft/40', chip: 'bg-accent text-on-solid' },
+  延伸思考: { icon: 'star', tag: '稀有', card: 'border-2 border-dashed border-rose bg-rose-soft/40', chip: 'bg-rose text-on-solid' },
+  实践建议: { icon: 'flag', tag: '任务', card: 'border-2 border-dashed border-teal bg-teal-soft/40', chip: 'bg-teal text-on-solid' },
+  边界提醒: { icon: 'alert', tag: '陷阱', card: 'border-2 border-dashed border-warning bg-warning-soft/50', chip: 'bg-warning text-on-solid' },
 } as const;
 type CalloutLabel = keyof typeof CALLOUTS;
 
@@ -76,7 +76,7 @@ const AUTO_TERM_CLASS =
   // 自动识别出来的专业词：不抢手打 [[term]] 的蓝胶囊视觉，只给虚线下划线，避免正文被胶囊淹没（OUTLINE §12.ay）
   'cursor-help rounded-sm text-ink underline decoration-accent/60 decoration-dotted decoration-2 underline-offset-4 hover:bg-accent-soft/60 hover:decoration-accent';
 const KW_CLASS =
-  'capsule kn-capsule sweep-teal inline-flex items-center gap-1 rounded-full border-2 border-ink/70 px-2.5 py-1 align-middle text-[13px] font-bold leading-none text-white hover:bg-teal/90';
+  'capsule kn-capsule sweep-teal inline-flex items-center gap-1 rounded-full border-2 border-ink/70 px-2.5 py-1 align-middle text-[13px] font-bold leading-none text-on-solid hover:bg-teal/90';
 /**
  * 关键词胶囊拆成两半（m09891）：左半「进去学」、右半「先收藏」。
  * 不能在一个 button 里再套 button（非法 HTML，读屏/键盘只认得到一个动作），
@@ -89,11 +89,11 @@ const KW_CLASS =
  * .capsule 的 hover 上浮与 .kn-capsule 的光学补偿也都留在这层，避免子按钮各补偿一次。
  */
 const KW_SHELL_CLASS =
-  'capsule kn-capsule inline-flex items-stretch overflow-hidden rounded-full border-2 border-ink/70 bg-teal align-middle text-[13px] font-bold leading-none text-white';
+  'capsule kn-capsule inline-flex items-stretch overflow-hidden rounded-full border-2 border-ink/70 bg-teal align-middle text-[13px] font-bold leading-none text-on-solid';
 const KW_LEFT_CLASS =
-  'inline-flex items-center gap-1 px-2.5 py-1 text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/90';
+  'inline-flex items-center gap-1 px-2.5 py-1 text-on-solid hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/90';
 const KW_BOOKMARK_CLASS =
-  'inline-flex items-center border-l-2 border-white/30 px-1.5 py-1 text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/90';
+  'inline-flex items-center border-l-2 border-white/30 px-1.5 py-1 text-on-solid hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/90';
 
 /**
  * 没有 onKwClick 时的关键词胶囊（M7.1）：自己完成「复用/新建节点 → 压栈 → 导航」，
@@ -136,7 +136,7 @@ function KeywordFallbackButton(props: {
     <>
       <button
         type="button"
-        className={props.className + ' disabled:cursor-wait disabled:opacity-60'}
+        className={props.className + ' disabled:cursor-wait'}
         onClick={open}
         disabled={busy}
         aria-busy={busy}

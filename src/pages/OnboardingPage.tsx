@@ -4,7 +4,6 @@ import type { Claim } from '@/types';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
 import { Field, TextArea, TextInput, Select } from '@/components/ui/Field';
 import { Icon } from '@/components/ui/Icon';
 import { LoadingState, ErrorState, EmptyState } from '@/components/ui/StateViews';
@@ -17,11 +16,9 @@ import {
   type SelfReportDraft,
 } from '@/services/selfReport';
 import { useAppBack } from '@/lib/appNav';
+import { clearEntryDraft } from '@/lib/entryDraft';
 
 const CLAIM_LABEL: Record<Claim, string> = { knows: '已会', fuzzy: '模糊', confused: '混淆', missing: '没学过' };
-const CLAIM_TONE: Record<Claim, 'success' | 'warning' | 'danger' | 'neutral'> = {
-  knows: 'success', fuzzy: 'warning', confused: 'danger', missing: 'neutral',
-};
 
 /** 从入口页带过来的路由 state（自述原文）。deep-link 直接进本页时为空，降级为手输。 */
 interface OnboardingLocationState { rawText?: string }
@@ -60,11 +57,16 @@ export function OnboardingPage() {
   // 入口页已带原文：进页即抽取一次（StrictMode 下用 cancelled 防重复 setState）
   useEffect(() => {
     if (draft !== null || routeState.rawText === undefined) return;
+    const text = routeState.rawText.trim();
+    if (text.length < 4) {
+      setError('先写下至少 4 个字的自述；也可以直接去小测。');
+      return;
+    }
     let cancelled = false;
     void (async () => {
       setLoading(true);
       try {
-        const result = await runSelfReportExtraction({ direction: direction || '未指定方向', rawText: routeState.rawText ?? '' });
+        const result = await runSelfReportExtraction({ direction: direction || '未指定方向', rawText: text });
         if (!cancelled) setDraft(result);
       } catch (caught) {
         if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught));
@@ -89,6 +91,7 @@ export function OnboardingPage() {
     setConfirming(true);
     try {
       const report = confirmAndRecordSelfReport(draft);
+      clearEntryDraft();
       navigate(
         '/quiz?direction=' + encodeURIComponent(direction || draft.direction) + '&entry=self-report&path=' + encodeURIComponent(path),
         { state: { claims: report.extracted } },
@@ -142,13 +145,13 @@ export function OnboardingPage() {
           ) : null}
           {draft.dropped.length > 0 ? (
             <p className="mb-4 text-xs text-muted">
-              模型有 {draft.dropped.length} 条断言对不上原文，已丢弃：{draft.dropped.map((d) => d.reason).join('；')}
+          模型有 {draft.dropped.length} 条抽取未通过校验，已丢弃：{draft.dropped.map((d) => d.reason).join('；')}
             </p>
           ) : null}
 
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-2">
             <h2 className="text-base font-semibold">抽取到的概念 <span className="text-muted">({claims.length})</span></h2>
-            <Badge tone="accent" icon={<Icon name="check" size={12} />}>quote 均为原文子串</Badge>
+            <p className="mt-1 text-xs leading-5 text-muted">核对概念和掌握情况；可以改判断、删除，或在下面手动补充。带「原文对照」的概念可以在你的自述里找到出处。</p>
           </div>
 
           {claims.length === 0 ? (
@@ -162,12 +165,12 @@ export function OnboardingPage() {
                 <Card key={row.canonicalKey} flush className="p-4">
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="text-sm font-semibold text-ink">{row.label}</span>
-                    <Badge tone={CLAIM_TONE[row.claim]}>{CLAIM_LABEL[row.claim]}</Badge>
                     <div className="ml-auto flex items-center gap-2">
+                      <span className="text-xs text-muted">我的判断</span>
                       <Select
                         className="h-8 w-28 text-[13px]"
                         value={row.claim}
-                        aria-label={'判级：' + row.label}
+                        aria-label={'我的判断：' + row.label}
                         onChange={(e) => setDraft((prev) => (prev === null ? prev : setClaimValue(prev, row.canonicalKey, e.target.value as Claim)))}
                       >
                         {(Object.keys(CLAIM_LABEL) as Claim[]).map((c) => <option key={c} value={c}>{CLAIM_LABEL[c]}</option>)}

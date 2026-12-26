@@ -40,6 +40,8 @@ export function DataCard() {
   const [clearStep, setClearStep] = useState(0);
   const [saveTarget, setSaveTarget] = useState<{ name: string | null; canDir: boolean; canAs: boolean }>({ name: null, canDir: false, canAs: false });
   const fileRef = useRef<HTMLInputElement | null>(null);
+  /** 打开文件选择器前的「导入」按钮。原生文件框关闭后焦点可能落在隐藏 input 上，不能靠 activeElement。 */
+  const importOpenerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -113,7 +115,10 @@ export function DataCard() {
     setExportState({ busy: false, message: '默认保存位置已恢复为浏览器下载目录。' });
   };
 
-  const pickImportFile = () => fileRef.current?.click();
+  const pickImportFile = (opener: HTMLElement | null) => {
+    importOpenerRef.current = opener;
+    fileRef.current?.click();
+  };
 
   const onFileChosen = async (file: File | undefined) => {
     if (file === undefined) return;
@@ -227,7 +232,7 @@ export function DataCard() {
       <div className="flex flex-wrap gap-2">
         <Button variant="secondary" size="sm" loading={exportState.busy} icon={<Icon name="download" size={14} />} onClick={() => void exportNow('default')}>导出</Button>
         <Button variant="ghost" size="sm" icon={<Icon name="external" size={14} />} onClick={() => void exportNow('as')}>另存到其他位置…</Button>
-        <Button variant="secondary" size="sm" loading={importState.busy} icon={<Icon name="upload" size={14} />} onClick={pickImportFile}>导入</Button>
+        <Button variant="secondary" size="sm" loading={importState.busy} icon={<Icon name="upload" size={14} />} onClick={(event) => pickImportFile(event.currentTarget)}>导入</Button>
         <Button variant="ghost" size="sm" className="text-danger" icon={<Icon name="trash" size={14} />} onClick={() => setClearStep(1)}>清空工作副本</Button>
         <Button variant="ghost" size="sm" icon={<Icon name="refresh" size={14} />} onClick={() => void openBackups()}>恢复备份</Button>
       </div>
@@ -268,6 +273,7 @@ export function DataCard() {
           busy={importState.busy}
           mergeReview={mergeReview}
           nodes={nodes}
+          returnFocusTo={importOpenerRef.current}
           onCancel={closeImport}
           onBackToConfirm={() => setMergeReview(null)}
           onStartMerge={() => void startMerge()}

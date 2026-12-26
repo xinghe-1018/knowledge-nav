@@ -237,12 +237,19 @@ export function QuizPage() {
         <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
           <Card className="peel-in">
             <h2 className="mb-4 text-base font-semibold">各概念掌握度</h2>
+            <p className="mb-4 text-xs leading-5 text-muted">
+              状态来自本次作答；百分比是系统估计你「再遇同类题做对的把握」，不是考试分数。「未测」表示证据还不够，所以不显示把握估计；答得越多，估计越可靠。
+            </p>
             <ul className="space-y-2.5">
               {perConcept.map((c) => (
                 <li key={c.canonicalKey} className="flex items-center gap-3 text-sm">
                   <MasteryDot mastery={c.mastery} />
                   <span className="min-w-0 flex-1 truncate text-ink">{labelOfKey(nodes, c.canonicalKey)}</span>
-                  <XpBar value={c.confidence} className="w-28 shrink-0" />
+                  {c.mastery === 'unknown' ? (
+                    <span className="text-right text-xs text-muted">证据还不够，再答一题更能看清</span>
+                  ) : (
+                    <XpBar value={c.confidence} className="w-28 shrink-0" ariaLabel="系统估计：再遇同类题做对的把握" />
+                  )}
                   <span className="w-12 text-right text-xs text-muted">{MASTERY_LABEL[c.mastery]}</span>
                 </li>
               ))}
@@ -250,17 +257,18 @@ export function QuizPage() {
           </Card>
           <Card className="peel-in">
             <h2 className="mb-4 text-base font-semibold">建议从这里开始</h2>
+            <p className="mb-4 text-xs leading-5 text-muted">先补最需要练的概念；第一个是现在最值得先看的。读完后回到文末，标记你是「理解」「模糊」还是「没懂」。</p>
             {suggested.length === 0 ? (
               <p className="text-sm text-muted">没有可推荐的概念节点。</p>
             ) : (
               <div className="space-y-3">
-                {suggested.map((nodeId) => (
+                {suggested.map((nodeId, index) => (
                   <Card key={nodeId} interactive flush className="flex items-center gap-3 p-3">
                     <MasteryDot mastery="unknown" />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{nodes[nodeId]?.label ?? nodeId}</span>
                     <Button
                       size="sm"
-                      variant="secondary"
+                      variant={index === 0 ? 'primary' : 'secondary'}
                       onClick={() => { openNodeContent(nodeId); navigate('/node/' + encodeURIComponent(nodeId)); }}
                     >
                       进入
@@ -305,17 +313,18 @@ export function QuizPage() {
           <Card className="peel-in">
             <h2 className="mb-4 flex items-center gap-2 text-base font-semibold"><Icon name="map" size={16} className="text-accent" />知识画像</h2>
             <p className="mb-3 text-sm leading-6 text-ink-soft">{portrait.summary}</p>
+            <p className="mb-3 text-xs leading-5 text-muted">「已经理解」表示这次答对了；「还要练」是这次答错或标记不会的概念；「判断不足」表示题目还没问到，先不下结论。</p>
             <div className="space-y-2 text-xs">
               <p className="flex flex-wrap items-center gap-1.5">
-                <span className="font-bold text-success">稳了</span>
+                <span className="font-bold text-success">已经理解</span>
                 {portrait.strengths.length === 0 ? <span className="text-muted">暂无</span> : portrait.strengths.map((k) => <Badge key={k} tone="success">{labelOfKey(nodes, k)}</Badge>)}
               </p>
               <p className="flex flex-wrap items-center gap-1.5">
-                <span className="font-bold text-warning">欠缺</span>
+                <span className="font-bold text-warning">还要练</span>
                 {portrait.gaps.length === 0 ? <span className="text-muted">暂无</span> : portrait.gaps.map((k) => <Badge key={k} tone="warning">{labelOfKey(nodes, k)}</Badge>)}
               </p>
               <p className="flex flex-wrap items-center gap-1.5">
-                <span className="font-bold text-muted">未测</span>
+                <span className="font-bold text-muted">判断不足</span>
                 {portrait.untested.length === 0 ? <span className="text-muted">暂无</span> : portrait.untested.map((k) => <Badge key={k} tone="neutral">{labelOfKey(nodes, k)}</Badge>)}
               </p>
             </div>

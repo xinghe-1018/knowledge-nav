@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { conceptConfidence, initialConceptTheta } from '@/services/elo';
 import {
+  activeUserMark,
   STUDIED_DWELL_MS,
   formatEvidenceTime,
   summarizeEvidence,
@@ -142,6 +143,52 @@ describe('setUserMark', () => {
     expect(stateOf(nodeId)?.mastery).toBe('understood');
     expect(stateOf(nodeId)?.confidence).toBe(0.95);
     expect(stateOf(nodeId)?.evidence.at(-1)?.detail).toBe('真懂了');
+  });
+
+  it('同一个判断连点两次：第二次不写记录、不改状态', () => {
+    const nodeId = addNode('梯度下降');
+    const first = setUserMark(nodeId, 'understood');
+    const before = stateOf(nodeId);
+    const second = setUserMark(nodeId, 'understood');
+
+    expect(first.changed).toBe(true);
+    expect(second.changed).toBe(false);
+    expect(second.undo()).toBe(false);
+    expect(stateOf(nodeId)).toBe(before);
+    expect(before?.evidence.filter((item) => item.source === 'user-mark')).toHaveLength(1);
+  });
+
+  it('改选只保留当前 self-mark，旧 quiz 线索仍保留；撤销回到改选前', () => {
+    const nodeId = addNode('梯度下降');
+    recordQuizEvidence(nodeId, { mastery: 'confused', confidence: 0.2, theta: -100, detail: '测验答错' });
+    setUserMark(nodeId, 'blurry');
+    const switched = setUserMark(nodeId, 'understood', '再想一遍');
+    const afterSwitch = stateOf(nodeId);
+
+    expect(switched.changed).toBe(true);
+    expect(activeUserMark(afterSwitch)).toBe('understood');
+    expect(afterSwitch?.mastery).toBe('understood');
+    expect(afterSwitch?.confidence).toBe(0.95);
+    expect(afterSwitch?.evidence.filter((item) => item.source === 'user-mark')).toHaveLength(1);
+    expect(afterSwitch?.evidence.filter((item) => item.source === 'quiz')).toHaveLength(1);
+    expect(afterSwitch?.evidence.find((item) => item.source === 'quiz')?.delta?.mastery).toBe('confused');
+
+    expect(switched.undo()).toBe(true);
+    expect(activeUserMark(stateOf(nodeId))).toBe('blurry');
+    expect(stateOf(nodeId)?.mastery).toBe('blurry');
+    expect(stateOf(nodeId)?.evidence.filter((item) => item.source === 'quiz')).toHaveLength(1);
+  });
+
+  it('撤销前又写入新证据：不覆盖新状态，撤销明确失败', () => {
+    const nodeId = addNode('梯度下降');
+    const marked = setUserMark(nodeId, 'understood');
+    recordQuizEvidence(nodeId, { mastery: 'unknown', confidence: 0.2, theta: -100, detail: '答错' });
+    const latest = stateOf(nodeId);
+
+    expect(marked.undo()).toBe(false);
+    expect(stateOf(nodeId)).toBe(latest);
+    expect(stateOf(nodeId)?.theta).toBe(-100);
+    expect(activeUserMark(stateOf(nodeId))).toBe('understood');
   });
 });
 

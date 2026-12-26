@@ -16,6 +16,7 @@ import { MASTERY_LABEL } from '@/components/ui/MasteryDot';
 import { DifficultyMeter } from '@/components/ui/DifficultyMeter';
 import { EmptyState } from '@/components/ui/StateViews';
 import { Button } from '@/components/ui/Button';
+import { Modal } from '@/components/ui/Modal';
 import { useCognitionStore } from '@/stores/cognitionStore';
 import { TIER_ORDER, type KnowledgeTree, type KnowledgeTreeFilter, type KnowledgeTier } from '@/services/knowledgeTree';
 import {
@@ -251,6 +252,8 @@ export function TreePage() {
   const [mergeSource, setMergeSource] = useState<string | null>(null);
   const [mergeConfirm, setMergeConfirm] = useState<{ target: string; duplicate: string } | null>(null);
   const [mergeMsg, setMergeMsg] = useState<string | null>(null);
+  /** 图谱节点是普通 div，点它不会成为 activeElement；取消确认后回到进入合并模式的按钮。 */
+  const mergeTriggerRef = useRef<HTMLButtonElement | null>(null);
   /** 刚点了「回到上次学习点」的节点 id 与提示文案（m07036）：只做一过性高亮，不写任何学习状态。 */
   const [flashId, setFlashId] = useState<string | null>(null);
   const [focusMsg, setFocusMsg] = useState<string | null>(null);
@@ -677,7 +680,7 @@ export function TreePage() {
               <Chip selected={sortMode === 'difficulty'} onClick={() => setSortMode('difficulty')}>由易到难</Chip>
             </div>
             <span className="h-5 w-px bg-line" />
-            <Button variant={mergeMode ? 'primary' : 'secondary'} size="sm" icon={<Icon name="link" size={14} />} onClick={() => { if (mergeMode) exitMerge(); else { setMergeMode(true); setMergeMsg(null); } }}>{mergeMode ? '退出合并' : '合并重复节点'}</Button>
+            <Button variant={mergeMode ? 'primary' : 'secondary'} size="sm" icon={<Icon name="link" size={14} />} onClick={(event) => { mergeTriggerRef.current = event.currentTarget; if (mergeMode) exitMerge(); else { setMergeMode(true); setMergeMsg(null); } }}>{mergeMode ? '退出合并' : '合并重复节点'}</Button>
           </Card>
 
           {/* 画布 + 右侧栏（用户 m05722：统计和图例都放到知识树页面右侧，删掉掌握度图例与所有解释小字） */}
@@ -886,17 +889,16 @@ export function TreePage() {
         <div className="mt-3 rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink-soft" role="status">{mergeMsg}</div>
       ) : null}
       {mergeConfirm !== null ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="合并节点确认">
-          <div className="anim-fade absolute inset-0 bg-ink/25" onClick={() => setMergeConfirm(null)} />
+        <Modal labelledBy="merge-dialog-title" onClose={() => setMergeConfirm(null)} returnFocusTo={mergeTriggerRef.current}>
           <Card className="anim-pop relative z-10 w-full max-w-sm shadow-pop">
-            <h3 className="mb-2 flex items-center gap-2 text-base font-semibold"><Icon name="link" size={17} />合并重复节点</h3>
+            <h3 id="merge-dialog-title" className="mb-2 flex items-center gap-2 text-base font-semibold"><Icon name="link" size={17} />合并重复节点</h3>
             <p className="text-sm text-ink-soft">把「{nodes[mergeConfirm.duplicate]?.label ?? mergeConfirm.duplicate}」合并进「{nodes[mergeConfirm.target]?.label ?? mergeConfirm.target}」？</p>
             <div className="mt-4 flex justify-end gap-2">
               <Button variant="ghost" size="sm" onClick={() => setMergeConfirm(null)}>取消</Button>
               <Button variant="primary" size="sm" onClick={doMerge}>确认合并</Button>
             </div>
           </Card>
-        </div>
+        </Modal>
       ) : null}
     </div>
   );
